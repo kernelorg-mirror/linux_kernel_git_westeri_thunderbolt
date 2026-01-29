@@ -251,6 +251,48 @@ static ssize_t deauthorization_show(struct device *dev,
 }
 static DEVICE_ATTR_RO(deauthorization);
 
+static const char * const tb_dp_tunneling_policy_names[] = {
+	[TB_DP_TUNNELING_NONE] = "none",
+	[TB_DP_TUNNELING_POWER] = "power",
+	[TB_DP_TUNNELING_AUTO] = "auto",
+	[TB_DP_TUNNELING_PERFORMANCE] = "performance",
+};
+
+static ssize_t dp_tunneling_policy_store(struct device *dev,
+					 struct device_attribute *attr,
+					 const char *buf, size_t count)
+{
+	struct tb *tb = container_of(dev, struct tb, dev);
+	int i;
+
+	for (i = 0; i < ARRAY_SIZE(tb_dp_tunneling_policy_names); i++) {
+		if (sysfs_streq(buf, tb_dp_tunneling_policy_names[i])) {
+			scoped_cond_guard(mutex_intr, return -ERESTARTSYS,
+					  &tb->lock) {
+				if (i != tb->dp_tunneling_policy)
+					tb->dp_tunneling_policy = i;
+			}
+			return count;
+		}
+	}
+
+	return -EINVAL;
+}
+
+static ssize_t dp_tunneling_policy_show(struct device *dev,
+					struct device_attribute *attr,
+					char *buf)
+{
+	const struct tb *tb = container_of(dev, struct tb, dev);
+	const char *name = "unknown";
+
+	if (tb->dp_tunneling_policy < ARRAY_SIZE(tb_dp_tunneling_policy_names))
+		name = tb_dp_tunneling_policy_names[tb->dp_tunneling_policy];
+
+	return sysfs_emit(buf, "%s\n", name);
+}
+static DEVICE_ATTR_RW(dp_tunneling_policy);
+
 static ssize_t iommu_dma_protection_show(struct device *dev,
 					 struct device_attribute *attr,
 					 char *buf)
@@ -277,6 +319,7 @@ static DEVICE_ATTR_RO(security);
 static struct attribute *domain_attrs[] = {
 	&dev_attr_boot_acl.attr,
 	&dev_attr_deauthorization.attr,
+	&dev_attr_dp_tunneling_policy.attr,
 	&dev_attr_iommu_dma_protection.attr,
 	&dev_attr_security.attr,
 	NULL,
@@ -292,6 +335,10 @@ static umode_t domain_attr_is_visible(struct kobject *kobj,
 		if (tb->nboot_acl &&
 		    tb->cm_ops->get_boot_acl &&
 		    tb->cm_ops->set_boot_acl)
+			return attr->mode;
+		return 0;
+	} else if (attr == &dev_attr_dp_tunneling_policy.attr) {
+		if (tb->supports_dp_tunneling_policy)
 			return attr->mode;
 		return 0;
 	}

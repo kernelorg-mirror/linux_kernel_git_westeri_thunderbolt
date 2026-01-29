@@ -66,6 +66,23 @@ enum tb_security_level {
 };
 
 /**
+ * enum tb_dp_tunneling_policy - Policy used for DP tunneling
+ * @TB_DP_TUNNELING_NONE: No specific policy, DP INs are selected in
+ *			  hotplug order.
+ * @TB_DP_TUNNELING_POWER: Prioritizes for low power DP INs
+ * @TB_DP_TUNNELING_AUTO: Select DP INs based on combination of power
+ *			  and performance ranks to find the optimal
+ *			  balance.
+ * @TB_DP_TUNNELING_PERFORMANCE: Prioritizes for high performance DP INs
+ */
+enum tb_dp_tunneling_policy {
+	TB_DP_TUNNELING_NONE,
+	TB_DP_TUNNELING_POWER,
+	TB_DP_TUNNELING_AUTO,
+	TB_DP_TUNNELING_PERFORMANCE,
+};
+
+/**
  * struct tb - main thunderbolt bus structure
  * @dev: Domain device
  * @lock: Big lock. Must be held when accessing any struct
@@ -80,6 +97,9 @@ enum tb_security_level {
  * @nboot_acl: Number of boot ACLs the domain supports
  * @removing: Domain is about to be removed, no new XDomain services are
  *	      allowed to be registered
+ * @supports_dp_tunneling_policy: %true if the connection manager
+ *				  implementation supports DP tunneling policy
+ * @dp_tunneling_policy: Current DP tunneling policy
  * @privdata: Private connection manager specific data
  */
 struct tb {
@@ -94,6 +114,8 @@ struct tb {
 	enum tb_security_level security_level;
 	size_t nboot_acl;
 	bool removing;
+	bool supports_dp_tunneling_policy;
+	enum tb_dp_tunneling_policy dp_tunneling_policy;
 	unsigned long privdata[];
 };
 
