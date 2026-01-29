@@ -2085,10 +2085,88 @@ err_rpm_put:
 	pm_runtime_put_autosuspend(&in->sw->dev);
 }
 
-static void tb_tunnel_dp(struct tb *tb)
+static struct tb_port *tb_find_dp_in(struct tb *tb)
 {
 	struct tb_cm *tcm = tb_priv(tb);
-	struct tb_port *port, *in, *out;
+	struct tb_port *port, *in;
+
+	/*
+	 * Go available DP INs through one-by-one and pick the one that
+	 * best matches the current policy.
+	 */
+	in = NULL;
+	list_for_each_entry(port, &tcm->dp_resources, list) {
+		if (!tb_port_is_dpin(port))
+			continue;
+
+		if (tb_port_is_enabled(port)) {
+			tb_port_dbg(port, "DP IN in use\n");
+			continue;
+		}
+
+		tb_port_dbg(port, "DP IN order %d power rank %d performance rank %d\n",
+			    port->order, port->power_rank, port->performance_rank);
+
+		switch (tb->dp_tunneling_policy) {
+		case TB_DP_TUNNELING_NONE:
+			return port;
+
+		case TB_DP_TUNNELING_POWER:
+			if (in) {
+				if (port->power_rank < in->power_rank) {
+					in = port;
+				} else if (port->power_rank == in->power_rank) {
+					if (port->order && in->order &&
+					    port->order < in->order)
+						in = port;
+				}
+			} else {
+				in = port;
+			}
+			break;
+
+		case TB_DP_TUNNELING_AUTO:
+			if (in) {
+				unsigned int in_rank = in->performance_rank +
+					in->power_rank;
+				unsigned int port_rank = port->performance_rank +
+					port->power_rank;
+
+				if (port_rank < in_rank) {
+					in = port;
+				} else if (port_rank == in_rank) {
+					if (port->order && in->order &&
+					    port->order < in->order)
+						in = port;
+				}
+			} else {
+				in = port;
+			}
+			break;
+
+		case TB_DP_TUNNELING_PERFORMANCE:
+			if (in) {
+				if (port->performance_rank < in->performance_rank) {
+					in = port;
+				} else if (port->performance_rank ==
+					   in->performance_rank) {
+					if (port->order && in->order &&
+					    port->order < in->order)
+						in = port;
+				}
+			} else {
+				in = port;
+			}
+			break;
+		}
+	}
+
+	return in;
+}
+
+static void tb_tunnel_dp(struct tb *tb)
+{
+	struct tb_port *in, *out;
 
 	if (!tb_acpi_may_tunnel_dp()) {
 		tb_dbg(tb, "DP tunneling disabled, not creating tunnel\n");
@@ -2101,29 +2179,18 @@ static void tb_tunnel_dp(struct tb *tb)
 	 */
 	tb_dbg(tb, "looking for DP IN <-> DP OUT pairs:\n");
 
-	in = NULL;
-	out = NULL;
-	list_for_each_entry(port, &tcm->dp_resources, list) {
-		if (!tb_port_is_dpin(port))
-			continue;
-
-		if (tb_port_is_enabled(port)) {
-			tb_port_dbg(port, "DP IN in use\n");
-			continue;
-		}
-
-		in = port;
+	in = tb_find_dp_in(tb);
+	if (in) {
 		tb_port_dbg(in, "DP IN available\n");
 
-		out = tb_find_dp_out(tb, port);
+		out = tb_find_dp_out(tb, in);
 		if (out)
 			tb_tunnel_one_dp(tb, in, out);
 		else
 			tb_port_dbg(in, "no suitable DP OUT adapter available, not tunneling\n");
-	}
-
-	if (!in)
+	} else {
 		tb_dbg(tb, "no suitable DP IN adapter available, not tunneling\n");
+	}
 }
 
 static void tb_tunnel_dp_work(struct work_struct *work)
@@ -3416,6 +3483,7 @@ struct tb *tb_probe(struct tb_nhi *nhi)
 	else
 		tb->security_level = TB_SECURITY_NOPCIE;
 
+	tb->supports_dp_tunneling_policy = true;
 	tb->cm_ops = &tb_cm_ops;
 
 	tcm = tb_priv(tb);
