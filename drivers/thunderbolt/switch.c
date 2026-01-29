@@ -2683,6 +2683,14 @@ struct tb_switch *tb_switch_alloc(struct tb *tb, struct device *parent,
 		if (i) {
 			ida_init(&sw->ports[i].in_hopids);
 			ida_init(&sw->ports[i].out_hopids);
+			/*
+			 * Initialize rankings. By default both are
+			 * lowest priority thus both are treated as
+			 * equal (and the rank is outside of what can be
+			 * specified through DROM).
+			 */
+			sw->ports[i].power_rank = U8_MAX;
+			sw->ports[i].performance_rank = U8_MAX;
 		}
 	}
 

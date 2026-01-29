@@ -392,6 +392,9 @@ enum tb_credit_type {
  * @redrive: For DP IN, if true the adapter is in redrive mode.
  * @pp_timeout_msec: How long a hop of this adapter is given to drain when a
  *		     path is deactivated. %0 means a single read.
+ * @order: Order used with the ranks of same value
+ * @power_rank: Power ranking value
+ * @performance_rank: Performance ranking value
  *
  * In USB4 terminology this structure represents an adapter (protocol or
  * lane adapter).
@@ -429,6 +432,9 @@ struct tb_port {
 	unsigned int max_bw;
 	bool redrive;
 	unsigned int pp_timeout_msec;
+	u8 order;
+	u8 power_rank;
+	u8 performance_rank;
 };
 
 /**

@@ -242,6 +242,13 @@ enum tb_drom_entry_type {
 	TB_DROM_ENTRY_PORT,
 };
 
+enum tb_drom_generic_entry_type {
+	TB_DROM_ENTRY_VENDOR_NAME = 0x01,
+	TB_DROM_ENTRY_MODEL_NAME = 0x02,
+	TB_DROM_ENTRY_DESC = 0x09,
+	TB_DROM_ENTRY_DPTX_RANK = 0x0f,
+};
+
 struct tb_drom_entry_header {
 	u8 len;
 	u8 index:6;
@@ -291,6 +298,17 @@ struct tb_drom_entry_desc {
 	u8 productHWRevision;
 };
 
+/* DPTX ranking entry */
+#define DPTX_RANK_ADAPTER_MASK		0x3f
+#define DPTX_RANK_NRR_MASK		0x0f
+#define DPTX_RANK_ORDER_MASK		0xe0
+#define DPTX_RANK_ORDER_SHIFT		5
+#define DPTX_RANK_TYPE_MASK		0x0f
+#define DPTX_RANK_TYPE_POWER		0x0
+#define DPTX_RANK_TYPE_PERFORMANCE	0x1
+#define DPTX_RANK_MASK			0xe0
+#define DPTX_RANK_SHIFT			5
+
 /**
  * tb_drom_read_uid_only() - Read UID directly from DROM
  * @sw: Router whose UID to read
@@ -330,7 +348,7 @@ static int tb_drom_parse_entry_generic(struct tb_switch *sw,
 		(const struct tb_drom_entry_generic *)header;
 
 	switch (header->index) {
-	case 1:
+	case TB_DROM_ENTRY_VENDOR_NAME:
 		/* Length includes 2 bytes header so remove it before copy */
 		sw->vendor_name = kstrndup(entry->data,
 			header->len - sizeof(*header), GFP_KERNEL);
@@ -338,13 +356,13 @@ static int tb_drom_parse_entry_generic(struct tb_switch *sw,
 			return -ENOMEM;
 		break;
 
-	case 2:
+	case TB_DROM_ENTRY_MODEL_NAME:
 		sw->device_name = kstrndup(entry->data,
 			header->len - sizeof(*header), GFP_KERNEL);
 		if (!sw->device_name)
 			return -ENOMEM;
 		break;
-	case 9: {
+	case TB_DROM_ENTRY_DESC: {
 		const struct tb_drom_entry_desc *desc =
 			(const struct tb_drom_entry_desc *)entry;
 
@@ -352,6 +370,55 @@ static int tb_drom_parse_entry_generic(struct tb_switch *sw,
 			sw->vendor = desc->idVendor;
 			sw->device = desc->idProduct;
 		}
+		break;
+	}
+	case TB_DROM_ENTRY_DPTX_RANK: {
+		struct tb_port *in;
+		u8 adapter, nrr;
+		int i;
+
+		if (header->len < 5) {
+			tb_sw_warn(sw, "invalid DPTX rank record length %#x\n",
+				   header->len);
+			break;
+		}
+
+		adapter = entry->data[0] & DPTX_RANK_ADAPTER_MASK;
+		if (adapter > sw->config.max_port_number) {
+			tb_sw_warn(sw, "invalid adapter number %u", adapter);
+			break;
+		}
+
+		nrr = entry->data[1] & DPTX_RANK_NRR_MASK;
+		if (header->len < 5 + nrr) {
+			tb_sw_warn(sw,
+				   "invalid DPTX rank record length %#x (expected %#x)\n",
+				   header->len, 5 + nrr);
+			break;
+		}
+
+		in = &sw->ports[adapter];
+		in->order = (entry->data[1] & DPTX_RANK_ORDER_MASK) >>
+			DPTX_RANK_ORDER_SHIFT;
+
+		for (i = 0; i < nrr; i++) {
+			u8 record, value;
+
+			record = entry->data[3 + i];
+			value = (record & DPTX_RANK_MASK) >> DPTX_RANK_SHIFT;
+
+			switch (record & DPTX_RANK_TYPE_MASK) {
+			case DPTX_RANK_TYPE_POWER:
+				tb_port_dbg(in, "power rank %u\n", value);
+				in->power_rank = value;
+				break;
+			case DPTX_RANK_TYPE_PERFORMANCE:
+				tb_port_dbg(in, "performance rank %u\n", value);
+				in->performance_rank = value;
+				break;
+			}
+		}
+
 		break;
 	}
 	}
