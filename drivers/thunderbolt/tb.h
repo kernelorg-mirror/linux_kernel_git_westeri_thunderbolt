@@ -438,6 +438,9 @@ struct tb_port {
  * @can_offline: Does the port have necessary platform support to move
  *		 it into offline mode and back
  * @offline: The port is currently in offline mode
+ * @nretimers: Total number of retimers on the link. This includes also
+ *	       cable retimers and the retimers on the other side of the
+ *	       cable
  * @margining: Pointer to margining structure if enabled
  */
 struct usb4_port {
@@ -445,6 +448,7 @@ struct usb4_port {
 	struct tb_port *port;
 	bool can_offline;
 	bool offline;
+	size_t nretimers;
 #ifdef CONFIG_USB4_DEBUGFS_MARGINING
 	struct tb_margining *margining;
 #endif
@@ -1499,6 +1503,20 @@ int usb4_port_router_online(struct tb_port *port);
 int usb4_port_enumerate_retimers(struct tb_port *port);
 bool usb4_port_clx_supported(struct tb_port *port);
 void usb4_port_update_credit_pools(struct tb_port *port);
+
+/**
+ * usb4_port_nretimers() - Total number of retimers connected to this port
+ * @port: USB4 port
+ *
+ * This returns the total number, including cable retimers and retimers
+ * on the other side of the cable connected to @port.
+ *
+ * Return: Total number of retimers.
+ */
+static inline size_t usb4_port_nretimers(const struct tb_port *port)
+{
+	return port->usb4 ? port->usb4->nretimers : 0;
+}
 
 bool usb4_port_asym_supported(struct tb_port *port);
 int usb4_port_asym_set_link_width(struct tb_port *port, enum tb_link_width width);
