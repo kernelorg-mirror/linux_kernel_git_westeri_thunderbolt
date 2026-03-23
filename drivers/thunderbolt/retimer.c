@@ -12,11 +12,8 @@
 #include "sb_regs.h"
 #include "tb.h"
 
-#if IS_ENABLED(CONFIG_USB4_DEBUGFS_MARGINING)
-#define TB_MAX_RETIMER_INDEX	6
-#else
-#define TB_MAX_RETIMER_INDEX	2
-#endif
+#define TB_MAX_RETIMER_INDEX		6
+#define TB_MAX_ON_BOARD_RETIMER_INDEX	2
 
 /**
  * tb_retimer_nvm_read() - Read contents of retimer NVM
@@ -192,7 +189,8 @@ static ssize_t nvm_authenticate_show(struct device *dev,
 	return ret;
 }
 
-static void tb_retimer_nvm_authenticate_status(struct tb_port *port, u32 *status)
+static void tb_retimer_nvm_authenticate_status(struct tb_port *port, u32 *status,
+					       size_t status_len)
 {
 	int i;
 
@@ -203,7 +201,7 @@ static void tb_retimer_nvm_authenticate_status(struct tb_port *port, u32 *status
 	 * If the retimer has it set, store it for the new retimer
 	 * device instance.
 	 */
-	for (i = 1; i <= TB_MAX_RETIMER_INDEX; i++) {
+	for (i = 1; i < status_len; i++) {
 		if (usb4_port_retimer_nvm_authenticate_status(port, i, &status[i]))
 			break;
 	}
@@ -240,7 +238,7 @@ static void tb_retimer_unset_inbound_sbtx(struct tb_port *port)
 
 	tb_port_dbg(port, "disabling sideband transactions\n");
 
-	for (i = TB_MAX_RETIMER_INDEX; i >= 1; i--)
+	for (i = port->usb4->nretimers; i >= 1; i--)
 		usb4_port_retimer_unset_inbound_sbtx(port, i);
 }
 
@@ -501,6 +499,8 @@ static struct tb_retimer *tb_port_find_retimer(struct tb_port *port, u8 index)
  * retimers are registered as children of @port if @add is set.  Does
  * not scan for cable retimers for now.
  *
+ * As side effect updates @nretimers of @port.
+ *
  * Return: %0 on success, negative errno otherwise.
  */
 int tb_retimer_scan(struct tb_port *port, bool add)
@@ -508,10 +508,14 @@ int tb_retimer_scan(struct tb_port *port, bool add)
 	u32 status[TB_MAX_RETIMER_INDEX + 1] = {};
 	int ret, i, max, last_idx = 0;
 
+	if (!port->usb4)
+		return -EINVAL;
+
 	/*
 	 * Send broadcast RT to make sure retimer indices facing this
 	 * port are set.
 	 */
+	port->usb4->nretimers = 0;
 	ret = usb4_port_enumerate_retimers(port);
 	if (ret)
 		return ret;
@@ -520,7 +524,7 @@ int tb_retimer_scan(struct tb_port *port, bool add)
 	 * Immediately after sending enumerate retimers read the
 	 * authentication status of each retimer.
 	 */
-	tb_retimer_nvm_authenticate_status(port, status);
+	tb_retimer_nvm_authenticate_status(port, status, ARRAY_SIZE(status));
 
 	/*
 	 * Enable sideband channel for each retimer. We can do this
@@ -541,11 +545,15 @@ int tb_retimer_scan(struct tb_port *port, bool add)
 			break;
 
 		max = i;
+
+		port->usb4->nretimers++;
 	}
+
+	tb_port_dbg(port, "found %zd retimers\n", port->usb4->nretimers);
 
 	ret = 0;
 	if (!IS_ENABLED(CONFIG_USB4_DEBUGFS_MARGINING))
-		max = min(last_idx, max);
+		max = min(last_idx, TB_MAX_ON_BOARD_RETIMER_INDEX);
 
 	/* Add retimers if they do not exist already */
 	for (i = 1; i <= max; i++) {
