@@ -444,6 +444,9 @@ struct tb_regs_port_header {
 #define ADP_DP_CS_8_REQUESTED_BW_MASK		GENMASK(7, 0)
 #define ADP_DP_CS_8_DPME			BIT(30)
 #define ADP_DP_CS_8_DR				BIT(31)
+/* Only in USB4 v2 routers */
+#define ADP_DP_CS_13				0x0d
+#define ADP_DP_CS_13_CL1_EXIT_TIME		GENMASK(6, 1)
 
 /*
  * DP_COMMON_CAP offsets work also for DP_LOCAL_CAP and DP_REMOTE_CAP
@@ -463,6 +466,7 @@ struct tb_regs_port_header {
 #define DP_COMMON_CAP_UHBR10			BIT(17)
 #define DP_COMMON_CAP_UHBR20			BIT(18)
 #define DP_COMMON_CAP_UHBR13_5			BIT(19)
+#define DP_COMMON_CAP_ALPM_SUPPORT		BIT(20)
 #define DP_COMMON_CAP_LTTPR_NS			BIT(27)
 #define DP_COMMON_CAP_BW_MODE			BIT(28)
 #define DP_COMMON_CAP_DPRX_DONE			BIT(31)
