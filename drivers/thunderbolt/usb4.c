@@ -3150,6 +3150,71 @@ int usb4_dp_port_requested_bandwidth(struct tb_port *port)
 }
 
 /**
+ * usb4_dp_port_alpm_supported() - Is the ALPM supported
+ * @port: DP IN or DP OUT adapter to check
+ *
+ * Can be called to any DP IN or DP OUT adapter.
+ *
+ * Return: %true if the adapter supports ALPM, %false otherwise.
+ */
+bool usb4_dp_port_alpm_supported(struct tb_port *port)
+{
+	int ret;
+	u32 val;
+
+	if (usb4_switch_version(port->sw) < 2)
+		return false;
+	if (!tb_port_is_dpin(port) && !tb_port_is_dpout(port))
+		return false;
+
+	ret = tb_port_read(port, &val, TB_CFG_PORT,
+			   port->cap_adap + DP_LOCAL_CAP, 1);
+	if (ret)
+		return false;
+
+	return !!(val & DP_COMMON_CAP_ALPM_SUPPORT);
+}
+
+/**
+ * usb4_dp_port_set_cl1_exit_time() - Programs CL1 exit time in DP IN adapter
+ * @port: DP IN adapter to program CL1 exit time
+ * @cl1_exit_time: CL1 exit time to be programmed in ns
+ *
+ * Program CL1 exit time to the DP IN adapter passed in @port. If ALPM
+ * is supported, non-zero value in @cl1_exit_time enables ALPM. Value
+ * of %0 in @cl1_exit_time disables ALPM.
+ *
+ * Return: %0 on success and negative errno otherwise.
+ */
+int usb4_dp_port_set_cl1_exit_time(struct tb_port *port,
+				   unsigned int cl1_exit_time)
+{
+	u32 val;
+	int ret;
+
+	if (!is_usb4_dpin(port))
+		return -EOPNOTSUPP;
+	if (!usb4_dp_port_alpm_supported(port))
+		return -EOPNOTSUPP;
+
+	ret = tb_port_read(port, &val, TB_CFG_PORT,
+			   port->cap_adap + ADP_DP_CS_13, 1);
+	if (ret)
+		return ret;
+
+	/* The value is in 10 us units so convert from ns */
+	cl1_exit_time = DIV_ROUND_CLOSEST(cl1_exit_time, 10000);
+	val |= FIELD_PREP(ADP_DP_CS_13_CL1_EXIT_TIME, cl1_exit_time);
+	ret = tb_port_write(port, &val, TB_CFG_PORT,
+			    port->cap_adap + ADP_DP_CS_13, 1);
+	if (ret)
+		return ret;
+
+	tb_port_dbg(port, "CL1 exit time set to %u\n", cl1_exit_time);
+	return 0;
+}
+
+/**
  * usb4_pci_port_set_ext_encapsulation() - Enable/disable extended encapsulation
  * @port: PCIe adapter
  * @enable: Enable/disable extended encapsulation

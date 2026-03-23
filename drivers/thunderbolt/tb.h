@@ -1194,6 +1194,7 @@ bool tb_port_clx_is_enabled(struct tb_port *port, unsigned int clx);
 int tb_switch_clx_init(struct tb_switch *sw);
 int tb_switch_clx_enable(struct tb_switch *sw, unsigned int clx);
 int tb_switch_clx_disable(struct tb_switch *sw);
+unsigned int tb_switch_clx_exit_time(struct tb_switch *sw, unsigned int clx);
 
 /**
  * tb_switch_clx_is_enabled() - Checks if the CLx is enabled
@@ -1633,6 +1634,9 @@ int usb4_dp_port_set_estimated_bandwidth(struct tb_port *port, int bw);
 int usb4_dp_port_allocated_bandwidth(struct tb_port *port);
 int usb4_dp_port_allocate_bandwidth(struct tb_port *port, int bw);
 int usb4_dp_port_requested_bandwidth(struct tb_port *port);
+bool usb4_dp_port_alpm_supported(struct tb_port *port);
+int usb4_dp_port_set_cl1_exit_time(struct tb_port *port,
+				   unsigned int cl1_exit_time);
 
 int usb4_pci_port_set_ext_encapsulation(struct tb_port *port, bool enable);
 int usb4_pci_port_ltssm_state(struct tb_port *port);

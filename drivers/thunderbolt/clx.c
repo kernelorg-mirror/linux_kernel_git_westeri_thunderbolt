@@ -15,6 +15,45 @@ static bool clx_enabled = true;
 module_param_named(clx, clx_enabled, bool, 0444);
 MODULE_PARM_DESC(clx, "allow low power states on the high-speed lanes (default: true)");
 
+/* All parameters are in ns */
+struct clx_params {
+	unsigned int lfps_duration;
+	unsigned int warm_up;
+	unsigned int rx_lock_gen3;
+	unsigned int rx_lock_gen4;
+	unsigned int wake_resp_host;
+	unsigned int wake_resp_dev;
+	unsigned int training_trans_host;
+	unsigned int training_trans_dev;
+	unsigned int activate_ssc;
+	unsigned int ssc_activated;
+	unsigned int symbol_lock;
+	unsigned int added_delay;
+	unsigned int clx_lock;
+	unsigned int switch_no_ssc;
+	unsigned int switch_ssc;
+};
+
+/* CL1 exit time calculation constants from USB4 spec */
+static const struct clx_params cl1_params = {
+	/* Values taken from USB4 spec Version 2.0, November 2025 */
+	.lfps_duration = 2560,
+	.warm_up = 10000,
+	.rx_lock_gen3 = 50000,
+	.rx_lock_gen4 = 30000,
+	.wake_resp_host = 7000,
+	.wake_resp_dev = 1000,
+	.training_trans_host = 7000,
+	.training_trans_dev = 1000,
+	.activate_ssc = 10000,
+	.ssc_activated = 5000,
+	.symbol_lock = 1000,
+	.added_delay = 2000,
+	.clx_lock = 60000,
+	.switch_no_ssc = 10000,
+	.switch_ssc = 75000,
+};
+
 static const char *clx_name(unsigned int clx)
 {
 	switch (clx) {
@@ -425,4 +464,101 @@ int tb_switch_clx_disable(struct tb_switch *sw)
 
 	tb_sw_dbg(sw, "CLx: %s disabled\n", clx_name(clx));
 	return clx;
+}
+
+static unsigned int max_param(const struct tb_switch *sw, unsigned int param_host,
+			      unsigned int param_dev)
+{
+	/*
+	 * Host has different value than device so if we are connected
+	 * to the host pick the bigger value of the two.
+	 */
+	if (tb_switch_depth(sw) == 1)
+		return max(param_host, param_dev);
+	return param_dev;
+}
+
+static unsigned int
+tb_switch_cl1_gen3_exit_time_retimers(const struct tb_switch *sw, int nretimers)
+{
+	unsigned int training_trans, wake_resp;
+
+	training_trans = max_param(sw, cl1_params.training_trans_host,
+			cl1_params.training_trans_dev);
+	wake_resp = max_param(sw, cl1_params.wake_resp_host,
+			      cl1_params.wake_resp_dev);
+
+	/* USB4 v2 spec, Equation 4-7 */
+	return cl1_params.warm_up + cl1_params.lfps_duration +
+	       (nretimers + 1) * (wake_resp + cl1_params.symbol_lock) +
+	       cl1_params.switch_ssc + cl1_params.clx_lock + (nretimers - 1) *
+	       cl1_params.switch_no_ssc + 4 * training_trans + cl1_params.added_delay;
+}
+
+static unsigned int tb_switch_cl1_gen3_exit_time(const struct tb_switch *sw)
+{
+	unsigned int training_trans = max_param(sw, cl1_params.training_trans_host,
+						cl1_params.training_trans_dev);
+	/* USB4 v2 spec, Equation 4-5 */
+	return cl1_params.warm_up + cl1_params.lfps_duration +
+	       cl1_params.rx_lock_gen3 + 4 * training_trans + cl1_params.added_delay;
+}
+
+static unsigned int tb_switch_cl1_gen4_exit_time(const struct tb_switch *sw,
+						 size_t nretimers)
+{
+	unsigned int training_trans = max_param(sw, cl1_params.training_trans_host,
+						cl1_params.training_trans_dev);
+	/* USB4 v2 spec, Equation 4-9 */
+	return cl1_params.warm_up + cl1_params.rx_lock_gen4 +
+	       nretimers * cl1_params.switch_no_ssc + 4 * training_trans +
+	       cl1_params.activate_ssc + cl1_params.ssc_activated +
+	       cl1_params.added_delay;
+}
+
+static unsigned int tb_switch_cl1_exit_time(struct tb_switch *sw,
+					    size_t nretimers)
+{
+	struct tb_port *up = tb_upstream_port(sw);
+
+	if (tb_port_get_link_generation(up) >= 4)
+		return tb_switch_cl1_gen4_exit_time(sw, nretimers);
+	if (nretimers)
+		return tb_switch_cl1_gen3_exit_time_retimers(sw, nretimers);
+	return tb_switch_cl1_gen3_exit_time(sw);
+}
+
+/**
+ * tb_switch_clx_exit_time() - Return CLx exit time on router upstream link
+ * @sw: Router to calculate CLx exit time for
+ * @clx: The CL state to get the exit time
+ *
+ * Calculates CLx exit time for specified router on the USB4 link on its
+ * upstream port based on link generation, router version, number of
+ * total retimers on the link and CLx low power state support.
+ *
+ * Does nothing for host router.
+ *
+ * Return: CLx exit time in ns.
+ */
+unsigned int tb_switch_clx_exit_time(struct tb_switch *sw, unsigned int clx)
+{
+	struct tb_port *down;
+	size_t nretimers;
+
+	if (!tb_route(sw))
+		return 0;
+	if (!tb_switch_clx_is_supported(sw))
+		return 0;
+
+	down = tb_switch_downstream_port(sw);
+	nretimers = usb4_port_nretimers(down);
+	/*
+	 * At the moment we only support CL1 exit latency but in the
+	 * future extend this to CL0s and CL2 when needed.
+	 */
+	if (clx == TB_CL1)
+		return tb_switch_cl1_exit_time(sw, nretimers);
+
+	return 0;
 }

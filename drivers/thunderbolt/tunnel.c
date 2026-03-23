@@ -84,6 +84,10 @@ module_param(bw_alloc_mode, bool, 0444);
 MODULE_PARM_DESC(bw_alloc_mode,
 		 "enable bandwidth allocation mode if supported (default: true)");
 
+static bool alpm = true;
+module_param(alpm, bool, 0444);
+MODULE_PARM_DESC(alpm, "enable ALPM if supported (default: true)");
+
 static const char * const tb_tunnel_names[] = { "PCI", "DP", "DMA", "USB3" };
 
 static const char * const tb_event_names[] = {
@@ -941,6 +945,41 @@ static int tb_dp_bandwidth_alloc_mode_enable(struct tb_tunnel *tunnel)
 	return 0;
 }
 
+static void tb_dp_alpm_enable(struct tb_tunnel *tunnel, bool enable)
+{
+	struct tb_port *out = tunnel->dst_port;
+	struct tb_port *in = tunnel->src_port;
+	unsigned int cl1_exit_time = 0;
+	struct tb_port *up;
+
+	if (!usb4_dp_port_alpm_supported(in) ||
+	    !usb4_dp_port_alpm_supported(out))
+		return;
+
+	tb_tunnel_dbg(tunnel, "ALPM supported\n");
+
+	if (!alpm)
+		return;
+
+	if (enable) {
+		tb_for_each_upstream_port_on_path(in, out, up) {
+			struct tb_switch *sw = up->sw;
+			int ret;
+
+			if (!tb_switch_clx_is_enabled(sw, TB_CL1))
+				continue;
+
+			ret = tb_switch_clx_exit_time(sw, TB_CL1);
+			if (ret > cl1_exit_time)
+				cl1_exit_time = ret;
+		}
+	}
+
+	if (!usb4_dp_port_set_cl1_exit_time(in, cl1_exit_time))
+		tb_tunnel_dbg(tunnel, "ALPM %s\n",
+			      str_enabled_disabled(enable));
+}
+
 static int tb_dp_pre_activate(struct tb_tunnel *tunnel)
 {
 	struct tb_port *in = tunnel->src_port;
@@ -964,19 +1003,25 @@ static int tb_dp_pre_activate(struct tb_tunnel *tunnel)
 	if (ret)
 		return ret;
 
-	return tb_dp_bandwidth_alloc_mode_enable(tunnel);
+	ret = tb_dp_bandwidth_alloc_mode_enable(tunnel);
+	if (ret)
+		return ret;
+
+	tb_dp_alpm_enable(tunnel, true);
+	return 0;
 }
 
 static void tb_dp_post_deactivate(struct tb_tunnel *tunnel)
 {
 	struct tb_port *in = tunnel->src_port;
 
-	if (!usb4_dp_port_bandwidth_mode_supported(in))
-		return;
-	if (usb4_dp_port_bandwidth_mode_enabled(in)) {
+	if (usb4_dp_port_bandwidth_mode_supported(in) &&
+	    usb4_dp_port_bandwidth_mode_enabled(in)) {
 		usb4_dp_port_set_cm_bandwidth_mode_supported(in, false);
 		tb_tunnel_dbg(tunnel, "bandwidth allocation mode disabled\n");
 	}
+
+	tb_dp_alpm_enable(tunnel, false);
 }
 
 static ktime_t dprx_timeout_to_ktime(int timeout_msec)
