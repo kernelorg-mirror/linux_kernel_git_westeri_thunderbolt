@@ -247,6 +247,7 @@ enum tb_drom_generic_entry_type {
 	TB_DROM_ENTRY_MODEL_NAME = 0x02,
 	TB_DROM_ENTRY_DESC = 0x09,
 	TB_DROM_ENTRY_DPTX_RANK = 0x0f,
+	TB_DROM_ENTRY_EMBEDDED_LINK = 0x10,
 };
 
 struct tb_drom_entry_header {
@@ -308,6 +309,9 @@ struct tb_drom_entry_desc {
 #define DPTX_RANK_TYPE_PERFORMANCE	0x1
 #define DPTX_RANK_MASK			0xe0
 #define DPTX_RANK_SHIFT			5
+
+/* Embedded USB4 link entry */
+#define EMBEDDED_LINK_ADAPTER_MASK	0x3f
 
 /**
  * tb_drom_read_uid_only() - Read UID directly from DROM
@@ -419,6 +423,32 @@ static int tb_drom_parse_entry_generic(struct tb_switch *sw,
 			}
 		}
 
+		break;
+	}
+	case TB_DROM_ENTRY_EMBEDDED_LINK: {
+		struct tb_port *port;
+		u8 adapter;
+
+		if (header->len < 3) {
+			tb_sw_warn(sw, "invalid embedded USB4 link record length %#x\n",
+				   header->len);
+			break;
+		}
+
+		adapter = entry->data[0] & EMBEDDED_LINK_ADAPTER_MASK;
+		if (adapter > sw->config.max_port_number) {
+			tb_sw_warn(sw, "invalid adapter number %u", adapter);
+			break;
+		}
+
+		port = &sw->ports[adapter];
+		if (!tb_port_is_null(port)) {
+			tb_sw_warn(sw, "adapter %u is not lane adapter", adapter);
+			break;
+		}
+
+		port->embedded = true;
+		tb_port_dbg(port, "embedded link\n");
 		break;
 	}
 	}
