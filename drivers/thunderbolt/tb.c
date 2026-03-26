@@ -198,22 +198,6 @@ static int tb_enable_clx(struct tb_switch *sw)
 	int ret;
 
 	/*
-	 * Currently only enable CLx for the first link. This is enough
-	 * to allow the CPU to save energy at least on Intel hardware
-	 * and makes it slightly simpler to implement. We may change
-	 * this in the future to cover the whole topology if it turns
-	 * out to be beneficial.
-	 */
-	while (sw && tb_switch_depth(sw) > 1)
-		sw = tb_switch_parent(sw);
-
-	if (!sw)
-		return 0;
-
-	if (tb_switch_depth(sw) != 1)
-		return 0;
-
-	/*
 	 * If we are re-enabling then check if there is an active DMA
 	 * tunnel and in that case bail out.
 	 */
@@ -224,14 +208,36 @@ static int tb_enable_clx(struct tb_switch *sw)
 		}
 	}
 
-	/*
-	 * Initially try with CL2. If that's not supported by the
-	 * topology try with CL0s and CL1 and then give up.
-	 */
-	ret = tb_switch_clx_enable(sw, clx | TB_CL2);
-	if (ret == -EOPNOTSUPP)
-		ret = tb_switch_clx_enable(sw, clx);
-	return ret == -EOPNOTSUPP ? 0 : ret;
+	do {
+		struct tb_switch *parent_sw = tb_switch_parent(sw);
+		int depth = tb_switch_depth(sw);
+
+		/*
+		 * Currently only enable CLx for the first link, or if
+		 * the first link is embedded, on the second depth link.
+		 * This is enough to allow the CPU to save energy at
+		 * least on Intel hardware and makes it slightly simpler
+		 * to implement. We may change this in the future to
+		 * cover the whole topology if it turns out to be
+		 * beneficial.
+		 */
+		if (depth == 1 ||
+		    (depth == 2 && tb_switch_is_embedded(parent_sw))) {
+			/*
+			 * Initially try with CL2. If that's not
+			 * supported by the topology try with CL0s and
+			 * CL1 and then give up.
+			 */
+			ret = tb_switch_clx_enable(sw, clx | TB_CL2);
+			if (ret == -EOPNOTSUPP)
+				ret = tb_switch_clx_enable(sw, clx);
+			if (ret < 0 && ret != -EOPNOTSUPP)
+				return ret;
+		}
+		sw = parent_sw;
+	} while (sw);
+
+	return 0;
 }
 
 /*

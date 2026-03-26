@@ -368,6 +368,8 @@ enum tb_credit_type {
  * @port: Port number on switch
  * @disabled: Disabled by eeprom or enabled but not implemented
  * @bonded: true if the port is bonded (two lanes combined as one)
+ * @embeded: This downstream port is connected to the child router
+ *	     through an embeded link.
  * @dual_link_port: If the switch is connected using two ports, points
  *		    to the other port.
  * @link_nr: Is this primary or secondary port on the dual_link.
@@ -411,6 +413,7 @@ struct tb_port {
 	u8 port;
 	bool disabled;
 	bool bonded;
+	bool embedded;
 	struct tb_port *dual_link_port;
 	u8 link_nr:1;
 	struct ida in_hopids;
@@ -1041,6 +1044,20 @@ static inline struct tb_port *tb_switch_downstream_port(struct tb_switch *sw)
 	if (WARN_ON(!tb_route(sw)))
 		return NULL;
 	return tb_port_at(tb_route(sw), tb_switch_parent(sw));
+}
+
+/**
+ * tb_switch_is_embeded() - Is the router behind an embedded USB4 link
+ * @sw: Device router pointer
+ *
+ * Checks if the router @sw is connected to the parent router via
+ * embedded USB4 link.
+ */
+static inline bool tb_switch_is_embedded(struct tb_switch *sw)
+{
+	if (tb_route(sw))
+		return tb_switch_downstream_port(sw)->embedded;
+	return false;
 }
 
 /**
