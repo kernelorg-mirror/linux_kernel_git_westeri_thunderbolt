@@ -3530,6 +3530,8 @@ int tb_switch_add(struct tb_switch *sw)
 
 		tb_check_quirks(sw);
 
+		tb_bpf_switch_fixup(sw);
+
 		tb_switch_default_link_ports(sw);
 
 		ret = tb_switch_update_link_attributes(sw);

@@ -977,6 +977,7 @@ int tb_domain_init(void)
 {
 	int ret;
 
+	tb_bpf_init();
 	tb_configfs_init();
 	tb_debugfs_init();
 	tb_acpi_init();
