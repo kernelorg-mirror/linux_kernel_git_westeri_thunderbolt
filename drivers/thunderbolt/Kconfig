@@ -46,6 +46,14 @@ config USB4_DEBUGFS_MARGINING
 	  and robustness validation during manufacturing. Should not be
 	  enabled by distro kernels.
 
+config USB4_BPF
+	bool "Enable BPF hooks for fine tuning the driver"
+	depends on BPF_JIT && BPF_SYSCALL
+	help
+	  This allows userspace to install BPF programs that can perform
+	  various fixups to devices, for example to override incorrect
+	  values read from the DROM.
+
 config USB4_KUNIT_TEST
 	bool "KUnit tests" if !KUNIT_ALL_TESTS
 	depends on USB4 && KUNIT=y
