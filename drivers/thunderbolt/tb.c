@@ -224,15 +224,35 @@ static int tb_enable_clx(struct tb_switch *sw)
 		if (depth == 1 ||
 		    (depth == 2 && tb_switch_is_embedded(parent_sw))) {
 			/*
-			 * Initially try with CL2. If that's not
-			 * supported by the topology try with CL0s and
-			 * CL1 and then give up.
+			 * Userspace can override our default CLx states
+			 * so ask it first.
 			 */
-			ret = tb_switch_clx_enable(sw, clx | TB_CL2);
-			if (ret == -EOPNOTSUPP)
-				ret = tb_switch_clx_enable(sw, clx);
-			if (ret < 0 && ret != -EOPNOTSUPP)
-				return ret;
+			ret = tb_bpf_switch_clx_preference(sw);
+			if (ret >= 0) {
+				if (ret == 0) {
+					tb_sw_dbg(sw,
+						  "skipping CLx enabling due to userspace preference\n");
+					sw = parent_sw;
+					continue;
+				}
+				tb_sw_dbg(sw, "using userspace preferred CLx mask: %#x\n", ret);
+				ret = tb_switch_clx_enable(sw, ret);
+				if (ret < 0)
+					tb_sw_dbg(sw,
+						  "failed to enable userspace preferred CL states\n");
+				/* Continue enabling CL states upstream */
+			} else {
+				/*
+				 * Initially try with CL2. If that's not
+				 * supported by the topology try with CL0s and
+				 * CL1 and then give up.
+				 */
+				ret = tb_switch_clx_enable(sw, clx | TB_CL2);
+				if (ret == -EOPNOTSUPP)
+					ret = tb_switch_clx_enable(sw, clx);
+				if (ret < 0 && ret != -EOPNOTSUPP)
+					return ret;
+			}
 		}
 		sw = parent_sw;
 	} while (sw);
@@ -1891,41 +1911,19 @@ out:
 	return tb_find_unused_port(sw, TB_TYPE_PCIE_DOWN);
 }
 
-static struct tb_port *tb_find_dp_out(struct tb *tb, struct tb_port *in)
+static struct tb_port *tb_find_dp_out(struct tb *tb, struct tb_port *prev)
 {
-	struct tb_port *host_port, *port;
 	struct tb_cm *tcm = tb_priv(tb);
+	struct tb_port *port;
 
-	host_port = tb_route(in->sw) ?
-		tb_port_at(tb_route(in->sw), tb->root_switch) : NULL;
-
-	list_for_each_entry(port, &tcm->dp_resources, list) {
+	port = list_prepare_entry(prev, &tcm->dp_resources, list);
+	list_for_each_entry_continue(port, &tcm->dp_resources, list) {
 		if (!tb_port_is_dpout(port))
 			continue;
 
 		if (tb_port_is_enabled(port)) {
 			tb_port_dbg(port, "DP OUT in use\n");
 			continue;
-		}
-
-		/* Needs to be on different routers */
-		if (in->sw == port->sw) {
-			tb_port_dbg(port, "skipping DP OUT on same router\n");
-			continue;
-		}
-
-		tb_port_dbg(port, "DP OUT available\n");
-
-		/*
-		 * Keep the DP tunnel under the topology starting from
-		 * the same host router downstream port.
-		 */
-		if (host_port && tb_route(port->sw)) {
-			struct tb_port *p;
-
-			p = tb_port_at(tb_route(port->sw), tb->root_switch);
-			if (p != host_port)
-				continue;
 		}
 
 		return port;
@@ -2095,10 +2093,13 @@ err_rpm_put:
 	pm_runtime_put_autosuspend(&in->sw->dev);
 }
 
-static struct tb_port *tb_find_dp_in(struct tb *tb)
+static struct tb_port *tb_find_dp_in(struct tb *tb, struct tb_port *out)
 {
+	struct tb_port *port, *in, *host_port;
 	struct tb_cm *tcm = tb_priv(tb);
-	struct tb_port *port, *in;
+
+	host_port = tb_route(out->sw) ?
+		tb_port_at(tb_route(out->sw), tb->root_switch) : NULL;
 
 	/*
 	 * Go available DP INs through one-by-one and pick the one that
@@ -2114,12 +2115,52 @@ static struct tb_port *tb_find_dp_in(struct tb *tb)
 			continue;
 		}
 
+		/* Needs to be on different routers */
+		if (port->sw == out->sw) {
+			tb_port_dbg(port, "skipping DP IN on same router\n");
+			continue;
+		}
+
+		/*
+		 * Keep the DP tunnel under the topology starting from
+		 * the same host router downstream port.
+		 */
+		if (host_port && tb_route(port->sw)) {
+			struct tb_port *p;
+
+			p = tb_port_at(tb_route(port->sw), tb->root_switch);
+			if (p != host_port)
+				continue;
+		}
+
 		tb_port_dbg(port, "DP IN order %d power rank %d performance rank %d\n",
 			    port->order, port->power_rank, port->performance_rank);
 
+		/*
+		 * If there is a BPF hook attached, ask it if using the
+		 * current IN <-> OUT pair is preferable.
+		 */
+		switch (tb_bpf_tunnel_preference(port, out)) {
+		case 1:
+			tb_port_dbg(port, "userspace preferred DP IN\n");
+			return port;
+		case 0:
+			tb_port_dbg(port, "skipping DP IN due to userspace preference\n");
+			continue;
+		default:
+			break;
+		}
+
+		/* Then look at the configured policy */
 		switch (tb->dp_tunneling_policy) {
 		case TB_DP_TUNNELING_NONE:
-			return port;
+			/*
+			 * Don't return here immediately to allow
+			 * BPF hook to see all the adapter pairs.
+			 */
+			if (!in)
+				in = port;
+			break;
 
 		case TB_DP_TUNNELING_POWER:
 			if (in) {
@@ -2189,18 +2230,21 @@ static void tb_tunnel_dp(struct tb *tb)
 	 */
 	tb_dbg(tb, "looking for DP IN <-> DP OUT pairs:\n");
 
-	in = tb_find_dp_in(tb);
-	if (in) {
-		tb_port_dbg(in, "DP IN available\n");
+	out = NULL;
+	while ((out = tb_find_dp_out(tb, out))) {
+		tb_port_dbg(out, "DP OUT available\n");
 
-		out = tb_find_dp_out(tb, in);
-		if (out)
+		in = tb_find_dp_in(tb, out);
+		if (in) {
+			tb_port_dbg(in, "DP IN available\n");
 			tb_tunnel_one_dp(tb, in, out);
-		else
-			tb_port_dbg(in, "no suitable DP OUT adapter available, not tunneling\n");
-	} else {
-		tb_dbg(tb, "no suitable DP IN adapter available, not tunneling\n");
+			return;
+		}
+
+		tb_port_dbg(out, "no suitable DP IN adapter available\n");
 	}
+
+	tb_dbg(tb, "no suitable DP IN <-> DP OUT pair available, not tunneling\n");
 }
 
 static void tb_tunnel_dp_work(struct work_struct *work)

@@ -1747,4 +1747,24 @@ static inline int tb_configfs_init(void) { return 0; }
 static inline void tb_configfs_exit(void) { }
 #endif
 
+#ifdef CONFIG_USB4_BPF
+int tb_bpf_init(void);
+void tb_bpf_switch_fixup(struct tb_switch *sw);
+int tb_bpf_switch_clx_preference(const struct tb_switch *sw);
+int tb_bpf_tunnel_preference(const struct tb_port *src,
+			     const struct tb_port *dst);
+#else
+static inline int tb_bpf_init(void) { return 0; }
+static inline void tb_bpf_switch_fixup(struct tb_switch *sw) { }
+static inline int tb_bpf_switch_clx_preference(const struct tb_switch *sw)
+{
+	return -EOPNOTSUPP;
+}
+static inline int
+tb_bpf_tunnel_preference(const struct tb_port *src, const struct tb_port *dst)
+{
+	return -EOPNOTSUPP;
+}
+#endif
+
 #endif
