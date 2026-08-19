@@ -208,6 +208,7 @@ struct tb_regs_switch_header {
 #define ROUTER_CS_5_PTO				BIT(24)
 #define ROUTER_CS_5_UTO				BIT(25)
 #define ROUTER_CS_5_HCO				BIT(26)
+#define ROUTER_CS_5_HSGT			BIT(28)
 #define ROUTER_CS_5_CV				BIT(31)
 #define ROUTER_CS_6				0x06
 #define ROUTER_CS_6_SLPR			BIT(0)
@@ -215,6 +216,7 @@ struct tb_regs_switch_header {
 #define ROUTER_CS_6_WOPS			BIT(2)
 #define ROUTER_CS_6_WOUS			BIT(3)
 #define ROUTER_CS_6_HCI				BIT(18)
+#define ROUTER_CS_6_GTFC			BIT(23)
 #define ROUTER_CS_6_RR				BIT(24)
 #define ROUTER_CS_6_CR				BIT(25)
 #define ROUTER_CS_7				0x07
@@ -275,6 +277,8 @@ enum tb_port_type {
 	TB_TYPE_PCIE_UP		= 0x100102,
 	TB_TYPE_USB3_GX_DOWN	= 0x200101,
 	TB_TYPE_USB3_GX_UP	= 0x200102,
+	TB_TYPE_USB3_GT_DOWN	= 0x210101,
+	TB_TYPE_USB3_GT_UP	= 0x210102,
 };
 
 /* Present on every port in TB_CF_PORT at address zero. */
@@ -514,6 +518,35 @@ enum tb_pcie_ltssm_state {
 #define ADP_USB3_GX_CS_4_MSLR_MASK		GENMASK(18, 12)
 #define ADP_USB3_GX_CS_4_MSLR_SHIFT		12
 #define ADP_USB3_GX_CS_4_MSLR_20G		0x1
+
+/* USB Gen T adapter registers */
+#define ADP_USB3_GT_CS_0			0x00
+#define ADP_USB3_GT_CS_0_GTPC_MASK		GENMASK(22, 16)
+#define ADP_USB3_GT_CS_0_XAC			BIT(23)
+/*
+ * The two registers below are repeated for each USB3 Gen T Port the
+ * adapter interfaces with, in the order of increasing Gen T Port Index.
+ */
+#define ADP_USB3_GT_PORT_CS_0			0x02
+#define ADP_USB3_GT_PORT_CS_0_MTSLR_MASK	GENMASK(6, 4)
+#define ADP_USB3_GT_PORT_CS_0_MRSLR_MASK	GENMASK(9, 7)
+#define ADP_USB3_GT_PORT_CS_0_HCI_MASK		GENMASK(13, 10)
+#define ADP_USB3_GT_PORT_CS_0_GTPN_MASK		GENMASK(21, 14)
+#define ADP_USB3_GT_PORT_CS_1			0x03
+#define ADP_USB3_GT_PORT_CS_1_ATLR_MASK		GENMASK(2, 0)
+#define ADP_USB3_GT_PORT_CS_1_ARLR_MASK		GENMASK(5, 3)
+#define ADP_USB3_GT_PORT_CS_1_PNA		BIT(6)
+#define ADP_USB3_GT_PORT_CS_1_LCAE		BIT(8)
+#define ADP_USB3_GT_PORT_CS_1_V			BIT(30)
+#define ADP_USB3_GT_PORT_CS_1_PE		BIT(31)
+#define ADP_USB3_GT_PORT_CS_SIZE		2
+
+/* Used with the Gen T link rate fields above */
+#define USB3_GT_LINK_RATE_10G			0x0
+#define USB3_GT_LINK_RATE_20G			0x1
+#define USB3_GT_LINK_RATE_40G			0x2
+#define USB3_GT_LINK_RATE_80G			0x3
+#define USB3_GT_LINK_RATE_120G			0x4
 
 /* Hop register from TB_CFG_HOPS. 8 byte per entry. */
 struct tb_regs_hop {
