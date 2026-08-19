@@ -269,14 +269,12 @@ enum tb_port_type {
 	TB_TYPE_INACTIVE	= 0x000000,
 	TB_TYPE_PORT		= 0x000001,
 	TB_TYPE_NHI		= 0x000002,
-	/* TB_TYPE_ETHERNET	= 0x020000, lower order bits are not known */
-	/* TB_TYPE_SATA		= 0x080000, lower order bits are not known */
 	TB_TYPE_DP_HDMI_IN	= 0x0e0101,
 	TB_TYPE_DP_HDMI_OUT	= 0x0e0102,
 	TB_TYPE_PCIE_DOWN	= 0x100101,
 	TB_TYPE_PCIE_UP		= 0x100102,
-	TB_TYPE_USB3_DOWN	= 0x200101,
-	TB_TYPE_USB3_UP		= 0x200102,
+	TB_TYPE_USB3_GX_DOWN	= 0x200101,
+	TB_TYPE_USB3_GX_UP	= 0x200102,
 };
 
 /* Present on every port in TB_CF_PORT at address zero. */
@@ -496,26 +494,26 @@ enum tb_pcie_ltssm_state {
 	USB4_PCIE_LTSSM_HOT_RESET,
 };
 
-/* USB adapter registers */
-#define ADP_USB3_CS_0				0x00
-#define ADP_USB3_CS_0_V				BIT(30)
-#define ADP_USB3_CS_0_PE			BIT(31)
-#define ADP_USB3_CS_1				0x01
-#define ADP_USB3_CS_1_CUBW_MASK			GENMASK(11, 0)
-#define ADP_USB3_CS_1_CDBW_MASK			GENMASK(23, 12)
-#define ADP_USB3_CS_1_CDBW_SHIFT		12
-#define ADP_USB3_CS_1_HCA			BIT(31)
-#define ADP_USB3_CS_2				0x02
-#define ADP_USB3_CS_2_AUBW_MASK			GENMASK(11, 0)
-#define ADP_USB3_CS_2_ADBW_MASK			GENMASK(23, 12)
-#define ADP_USB3_CS_2_ADBW_SHIFT		12
-#define ADP_USB3_CS_2_CMR			BIT(31)
-#define ADP_USB3_CS_3				0x03
-#define ADP_USB3_CS_3_SCALE_MASK		GENMASK(5, 0)
-#define ADP_USB3_CS_4				0x04
-#define ADP_USB3_CS_4_MSLR_MASK			GENMASK(18, 12)
-#define ADP_USB3_CS_4_MSLR_SHIFT		12
-#define ADP_USB3_CS_4_MSLR_20G			0x1
+/* USB Gen X adapter registers */
+#define ADP_USB3_GX_CS_0			0x00
+#define ADP_USB3_GX_CS_0_V			BIT(30)
+#define ADP_USB3_GX_CS_0_PE			BIT(31)
+#define ADP_USB3_GX_CS_1			0x01
+#define ADP_USB3_GX_CS_1_CUBW_MASK		GENMASK(11, 0)
+#define ADP_USB3_GX_CS_1_CDBW_MASK		GENMASK(23, 12)
+#define ADP_USB3_GX_CS_1_CDBW_SHIFT		12
+#define ADP_USB3_GX_CS_1_HCA			BIT(31)
+#define ADP_USB3_GX_CS_2			0x02
+#define ADP_USB3_GX_CS_2_AUBW_MASK		GENMASK(11, 0)
+#define ADP_USB3_GX_CS_2_ADBW_MASK		GENMASK(23, 12)
+#define ADP_USB3_GX_CS_2_ADBW_SHIFT		12
+#define ADP_USB3_GX_CS_2_CMR			BIT(31)
+#define ADP_USB3_GX_CS_3			0x03
+#define ADP_USB3_GX_CS_3_SCALE_MASK		GENMASK(5, 0)
+#define ADP_USB3_GX_CS_4			0x04
+#define ADP_USB3_GX_CS_4_MSLR_MASK		GENMASK(18, 12)
+#define ADP_USB3_GX_CS_4_MSLR_SHIFT		12
+#define ADP_USB3_GX_CS_4_MSLR_20G		0x1
 
 /* Hop register from TB_CFG_HOPS. 8 byte per entry. */
 struct tb_regs_hop {
