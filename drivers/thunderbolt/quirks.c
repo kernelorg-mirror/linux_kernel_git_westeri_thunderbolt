@@ -38,10 +38,10 @@ static void quirk_usb3_maximum_bandwidth(struct tb_switch *sw)
 		return;
 
 	tb_switch_for_each_port(sw, port) {
-		if (!tb_port_is_usb3_down(port))
+		if (!tb_port_is_usb3_gx_down(port))
 			continue;
 		port->max_bw = 16376;
-		tb_port_dbg(port, "USB3 maximum bandwidth limited to %u Mb/s\n",
+		tb_port_dbg(port, "USB3 Gen X maximum bandwidth limited to %u Mb/s\n",
 			    port->max_bw);
 	}
 }

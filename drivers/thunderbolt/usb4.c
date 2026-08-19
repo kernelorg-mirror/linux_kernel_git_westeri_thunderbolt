@@ -37,7 +37,7 @@
 #define USB4_BA_INDEX_MASK		GENMASK(15, 0)
 
 enum usb4_ba_index {
-	USB4_BA_MAX_USB3 = 0x1,
+	USB4_BA_MAX_USB3_GX = 0x1,
 	USB4_BA_MIN_DP_AUX = 0x2,
 	USB4_BA_MIN_DP_MAIN = 0x3,
 	USB4_BA_MAX_PCIE = 0x4,
@@ -270,7 +270,7 @@ int usb4_switch_setup(struct tb_switch *sw)
 		return ret;
 
 	if (tb_acpi_may_tunnel_usb3() && sw->link_usb4 &&
-	    tb_switch_find_port(parent, TB_TYPE_USB3_DOWN)) {
+	    tb_switch_find_port(parent, TB_TYPE_USB3_GX_DOWN)) {
 		val |= ROUTER_CS_5_UTO;
 		xhci = false;
 	}
@@ -284,7 +284,7 @@ int usb4_switch_setup(struct tb_switch *sw)
 		val |= ROUTER_CS_5_PTO;
 		/*
 		 * xHCI can be enabled if PCIe tunneling is supported
-		 * and the parent does not have any USB3 downstream
+		 * and the parent does not have any USB3 Gen X downstream
 		 * adapters (so we cannot do USB 3.x tunneling).
 		 */
 		if (xhci)
@@ -757,7 +757,7 @@ int usb4_switch_nvm_authenticate_status(struct tb_switch *sw, u32 *status)
  */
 int usb4_switch_credits_init(struct tb_switch *sw)
 {
-	int max_usb3, min_dp_aux, min_dp_main, max_pcie, max_dma;
+	int max_usb3_gx, min_dp_aux, min_dp_main, max_pcie, max_dma;
 	int ret, length, i, nports;
 	const struct tb_port *port;
 	u32 data[USB4_DATA_DWORDS];
@@ -776,7 +776,7 @@ int usb4_switch_credits_init(struct tb_switch *sw)
 	if (WARN_ON(length > ARRAY_SIZE(data)))
 		return -EMSGSIZE;
 
-	max_usb3 = -1;
+	max_usb3_gx = -1;
 	min_dp_aux = -1;
 	min_dp_main = -1;
 	max_pcie = -1;
@@ -791,9 +791,9 @@ int usb4_switch_credits_init(struct tb_switch *sw)
 		value = (data[i] & USB4_BA_VALUE_MASK) >> USB4_BA_VALUE_SHIFT;
 
 		switch (index) {
-		case USB4_BA_MAX_USB3:
-			tb_sw_dbg(sw, " USB3: %u\n", value);
-			max_usb3 = value;
+		case USB4_BA_MAX_USB3_GX:
+			tb_sw_dbg(sw, " USB3 Gen X: %u\n", value);
+			max_usb3_gx = value;
 			break;
 		case USB4_BA_MIN_DP_AUX:
 			tb_sw_dbg(sw, " DP AUX: %u\n", value);
@@ -852,9 +852,9 @@ int usb4_switch_credits_init(struct tb_switch *sw)
 			tb_sw_warn(sw, "missing baMinDPaux");
 			goto err_invalid;
 		}
-		if ((tb_port_is_usb3_down(port) || tb_port_is_usb3_up(port)) &&
-		    max_usb3 < 0) {
-			tb_sw_warn(sw, "missing baMaxUSB3");
+		if ((tb_port_is_usb3_gx_down(port) || tb_port_is_usb3_gx_up(port)) &&
+		    max_usb3_gx < 0) {
+			tb_sw_warn(sw, "missing baMaxUSB3GenX");
 			goto err_invalid;
 		}
 		if ((tb_port_is_pcie_down(port) || tb_port_is_pcie_up(port)) &&
@@ -869,8 +869,8 @@ int usb4_switch_credits_init(struct tb_switch *sw)
 	 * path creation.
 	 */
 	sw->credit_allocation = true;
-	if (max_usb3 > 0)
-		sw->max_usb3_credits = max_usb3;
+	if (max_usb3_gx > 0)
+		sw->max_usb3_gx_credits = max_usb3_gx;
 	if (min_dp_aux > 0)
 		sw->min_dp_aux_credits = min_dp_aux;
 	if (min_dp_main > 0)
@@ -1034,27 +1034,27 @@ struct tb_port *usb4_switch_map_pcie_down(struct tb_switch *sw,
 }
 
 /**
- * usb4_switch_map_usb3_down() - Map USB4 port to a USB3 downstream adapter
+ * usb4_switch_map_usb3_gx_down() - Map USB4 port to a USB3 Gen X adapter
  * @sw: USB4 router
  * @port: USB4 port
  *
- * USB4 routers have direct mapping between USB4 ports and USB 3.x
+ * USB4 routers have direct mapping between USB4 ports and USB 3.x Gen X
  * downstream adapters where the USB 3.x topology is extended. This
- * function returns the corresponding downstream USB 3.x adapter or
+ * function returns the corresponding downstream USB 3.x Gen X adapter or
  * %NULL if no such mapping was possible.
  *
  * Return: Pointer to &struct tb_port or %NULL if not found.
  */
-struct tb_port *usb4_switch_map_usb3_down(struct tb_switch *sw,
-					  const struct tb_port *port)
+struct tb_port *
+usb4_switch_map_usb3_gx_down(struct tb_switch *sw, const struct tb_port *port)
 {
 	int usb4_idx = usb4_port_index(sw, port);
 	struct tb_port *p;
 	int usb_idx = 0;
 
-	/* Find USB3 down port matching usb4_port */
+	/* Find USB3 Gen X down port matching usb4_port */
 	tb_switch_for_each_port(sw, p) {
-		if (!tb_port_is_usb3_down(p))
+		if (!tb_port_is_usb3_gx_down(p))
 			continue;
 
 		if (usb_idx == usb4_idx)
@@ -2216,7 +2216,7 @@ int usb4_port_retimer_nvm_read(struct tb_port *port, u8 index,
 }
 
 static inline unsigned int
-usb4_usb3_port_max_bandwidth(const struct tb_port *port, unsigned int bw)
+usb4_usb3_gx_port_max_bandwidth(const struct tb_port *port, unsigned int bw)
 {
 	/* Take the possible bandwidth limitation into account */
 	if (port->max_bw)
@@ -2225,53 +2225,53 @@ usb4_usb3_port_max_bandwidth(const struct tb_port *port, unsigned int bw)
 }
 
 /**
- * usb4_usb3_port_max_link_rate() - Maximum supported USB3 link rate
- * @port: USB3 adapter port
+ * usb4_usb3_gx_port_max_link_rate() - Maximum supported USB3 Gen X link rate
+ * @port: USB3 Gen X adapter
  *
- * Return: Maximum supported link rate of a USB3 adapter in Mb/s.
+ * Return: Maximum supported link rate of a USB3 Gen X adapter in Mb/s.
  * Negative errno in case of an error.
  */
-int usb4_usb3_port_max_link_rate(struct tb_port *port)
+int usb4_usb3_gx_port_max_link_rate(struct tb_port *port)
 {
 	int ret, lr;
 	u32 val;
 
-	if (!tb_port_is_usb3_down(port) && !tb_port_is_usb3_up(port))
+	if (!tb_port_is_usb3_gx_down(port) && !tb_port_is_usb3_gx_up(port))
 		return -EINVAL;
 
 	ret = tb_port_read(port, &val, TB_CFG_PORT,
-			   port->cap_adap + ADP_USB3_CS_4, 1);
+			   port->cap_adap + ADP_USB3_GX_CS_4, 1);
 	if (ret)
 		return ret;
 
-	lr = (val & ADP_USB3_CS_4_MSLR_MASK) >> ADP_USB3_CS_4_MSLR_SHIFT;
-	ret = lr == ADP_USB3_CS_4_MSLR_20G ? 20000 : 10000;
+	lr = (val & ADP_USB3_GX_CS_4_MSLR_MASK) >> ADP_USB3_GX_CS_4_MSLR_SHIFT;
+	ret = lr == ADP_USB3_GX_CS_4_MSLR_20G ? 20000 : 10000;
 
-	return usb4_usb3_port_max_bandwidth(port, ret);
+	return usb4_usb3_gx_port_max_bandwidth(port, ret);
 }
 
-static int usb4_usb3_port_cm_request(struct tb_port *port, bool request)
+static int usb4_usb3_gx_port_cm_request(struct tb_port *port, bool request)
 {
 	int ret;
 	u32 val;
 
-	if (!tb_port_is_usb3_down(port))
+	if (!tb_port_is_usb3_gx_down(port))
 		return -EINVAL;
 	if (tb_route(port->sw))
 		return -EINVAL;
 
 	ret = tb_port_read(port, &val, TB_CFG_PORT,
-			   port->cap_adap + ADP_USB3_CS_2, 1);
+			   port->cap_adap + ADP_USB3_GX_CS_2, 1);
 	if (ret)
 		return ret;
 
 	if (request)
-		val |= ADP_USB3_CS_2_CMR;
+		val |= ADP_USB3_GX_CS_2_CMR;
 	else
-		val &= ~ADP_USB3_CS_2_CMR;
+		val &= ~ADP_USB3_GX_CS_2_CMR;
 
 	ret = tb_port_write(port, &val, TB_CFG_PORT,
-			    port->cap_adap + ADP_USB3_CS_2, 1);
+			    port->cap_adap + ADP_USB3_GX_CS_2, 1);
 	if (ret)
 		return ret;
 
@@ -2279,23 +2279,23 @@ static int usb4_usb3_port_cm_request(struct tb_port *port, bool request)
 	 * We can use val here directly as the CMR bit is in the same place
 	 * as HCA. Just mask out others.
 	 */
-	val &= ADP_USB3_CS_2_CMR;
-	return usb4_port_wait_for_bit(port, port->cap_adap + ADP_USB3_CS_1,
-				      ADP_USB3_CS_1_HCA, val, 1500,
+	val &= ADP_USB3_GX_CS_2_CMR;
+	return usb4_port_wait_for_bit(port, port->cap_adap + ADP_USB3_GX_CS_1,
+				      ADP_USB3_GX_CS_1_HCA, val, 1500,
 				      USB4_PORT_DELAY);
 }
 
-static inline int usb4_usb3_port_set_cm_request(struct tb_port *port)
+static inline int usb4_usb3_gx_port_set_cm_request(struct tb_port *port)
 {
-	return usb4_usb3_port_cm_request(port, true);
+	return usb4_usb3_gx_port_cm_request(port, true);
 }
 
-static inline int usb4_usb3_port_clear_cm_request(struct tb_port *port)
+static inline int usb4_usb3_gx_port_clear_cm_request(struct tb_port *port)
 {
-	return usb4_usb3_port_cm_request(port, false);
+	return usb4_usb3_gx_port_cm_request(port, false);
 }
 
-static unsigned int usb3_bw_to_mbps(u32 bw, u8 scale)
+static unsigned int usb3_gx_bw_to_mbps(u32 bw, u8 scale)
 {
 	unsigned long uframes;
 
@@ -2303,7 +2303,7 @@ static unsigned int usb3_bw_to_mbps(u32 bw, u8 scale)
 	return DIV_ROUND_CLOSEST(uframes * 8000, MEGA);
 }
 
-static u32 mbps_to_usb3_bw(unsigned int mbps, u8 scale)
+static u32 mbps_to_usb3_gx_bw(unsigned int mbps, u8 scale)
 {
 	unsigned long uframes;
 
@@ -2312,92 +2312,92 @@ static u32 mbps_to_usb3_bw(unsigned int mbps, u8 scale)
 	return DIV_ROUND_UP(uframes, 512UL << scale);
 }
 
-static int usb4_usb3_port_read_allocated_bandwidth(struct tb_port *port,
-						   int *upstream_bw,
-						   int *downstream_bw)
+static int
+usb4_usb3_gx_port_read_allocated_bandwidth(struct tb_port *port,
+					   int *upstream_bw, int *downstream_bw)
 {
 	u32 val, bw, scale;
 	int ret;
 
 	ret = tb_port_read(port, &val, TB_CFG_PORT,
-			   port->cap_adap + ADP_USB3_CS_2, 1);
+			   port->cap_adap + ADP_USB3_GX_CS_2, 1);
 	if (ret)
 		return ret;
 
 	ret = tb_port_read(port, &scale, TB_CFG_PORT,
-			   port->cap_adap + ADP_USB3_CS_3, 1);
+			   port->cap_adap + ADP_USB3_GX_CS_3, 1);
 	if (ret)
 		return ret;
 
-	scale &= ADP_USB3_CS_3_SCALE_MASK;
+	scale &= ADP_USB3_GX_CS_3_SCALE_MASK;
 
-	bw = val & ADP_USB3_CS_2_AUBW_MASK;
-	*upstream_bw = usb3_bw_to_mbps(bw, scale);
+	bw = val & ADP_USB3_GX_CS_2_AUBW_MASK;
+	*upstream_bw = usb3_gx_bw_to_mbps(bw, scale);
 
-	bw = (val & ADP_USB3_CS_2_ADBW_MASK) >> ADP_USB3_CS_2_ADBW_SHIFT;
-	*downstream_bw = usb3_bw_to_mbps(bw, scale);
+	bw = (val & ADP_USB3_GX_CS_2_ADBW_MASK) >> ADP_USB3_GX_CS_2_ADBW_SHIFT;
+	*downstream_bw = usb3_gx_bw_to_mbps(bw, scale);
 
 	return 0;
 }
 
 /**
- * usb4_usb3_port_allocated_bandwidth() - Bandwidth allocated for USB3
- * @port: USB3 adapter port
+ * usb4_usb3_gx_port_allocated_bandwidth() - Allocated USB3 Gen X bandwidth
+ * @port: USB3 Gen X adapter
  * @upstream_bw: Allocated upstream bandwidth is stored here
  * @downstream_bw: Allocated downstream bandwidth is stored here
  *
- * Stores currently allocated USB3 bandwidth into @upstream_bw and
+ * Stores currently allocated USB3 Gen X bandwidth into @upstream_bw and
  * @downstream_bw in Mb/s.
  *
  * Return: %0 on success, negative errno otherwise.
  */
-int usb4_usb3_port_allocated_bandwidth(struct tb_port *port, int *upstream_bw,
-				       int *downstream_bw)
+int usb4_usb3_gx_port_allocated_bandwidth(struct tb_port *port, int *upstream_bw,
+					  int *downstream_bw)
 {
 	int ret;
 
-	ret = usb4_usb3_port_set_cm_request(port);
+	ret = usb4_usb3_gx_port_set_cm_request(port);
 	if (ret)
 		return ret;
 
-	ret = usb4_usb3_port_read_allocated_bandwidth(port, upstream_bw,
-						      downstream_bw);
-	usb4_usb3_port_clear_cm_request(port);
+	ret = usb4_usb3_gx_port_read_allocated_bandwidth(port, upstream_bw,
+							 downstream_bw);
+	usb4_usb3_gx_port_clear_cm_request(port);
 
 	return ret;
 }
 
-static int usb4_usb3_port_read_consumed_bandwidth(struct tb_port *port,
-						  int *upstream_bw,
-						  int *downstream_bw)
+static int
+usb4_usb3_gx_port_read_consumed_bandwidth(struct tb_port *port,
+					  int *upstream_bw, int *downstream_bw)
 {
 	u32 val, bw, scale;
 	int ret;
 
 	ret = tb_port_read(port, &val, TB_CFG_PORT,
-			   port->cap_adap + ADP_USB3_CS_1, 1);
+			   port->cap_adap + ADP_USB3_GX_CS_1, 1);
 	if (ret)
 		return ret;
 
 	ret = tb_port_read(port, &scale, TB_CFG_PORT,
-			   port->cap_adap + ADP_USB3_CS_3, 1);
+			   port->cap_adap + ADP_USB3_GX_CS_3, 1);
 	if (ret)
 		return ret;
 
-	scale &= ADP_USB3_CS_3_SCALE_MASK;
+	scale &= ADP_USB3_GX_CS_3_SCALE_MASK;
 
-	bw = val & ADP_USB3_CS_1_CUBW_MASK;
-	*upstream_bw = usb3_bw_to_mbps(bw, scale);
+	bw = val & ADP_USB3_GX_CS_1_CUBW_MASK;
+	*upstream_bw = usb3_gx_bw_to_mbps(bw, scale);
 
-	bw = (val & ADP_USB3_CS_1_CDBW_MASK) >> ADP_USB3_CS_1_CDBW_SHIFT;
-	*downstream_bw = usb3_bw_to_mbps(bw, scale);
+	bw = (val & ADP_USB3_GX_CS_1_CDBW_MASK) >> ADP_USB3_GX_CS_1_CDBW_SHIFT;
+	*downstream_bw = usb3_gx_bw_to_mbps(bw, scale);
 
 	return 0;
 }
 
-static int usb4_usb3_port_write_allocated_bandwidth(struct tb_port *port,
-						    int upstream_bw,
-						    int downstream_bw)
+static int
+usb4_usb3_gx_port_write_allocated_bandwidth(struct tb_port *port,
+					    int upstream_bw, int downstream_bw)
 {
 	u32 val, ubw, dbw, scale;
 	int ret, max_bw;
@@ -2406,7 +2406,7 @@ static int usb4_usb3_port_write_allocated_bandwidth(struct tb_port *port,
 	scale = 0;
 	max_bw = max(upstream_bw, downstream_bw);
 	while (scale < 64) {
-		if (mbps_to_usb3_bw(max_bw, scale) < 4096)
+		if (mbps_to_usb3_gx_bw(max_bw, scale) < 4096)
 			break;
 		scale++;
 	}
@@ -2415,37 +2415,37 @@ static int usb4_usb3_port_write_allocated_bandwidth(struct tb_port *port,
 		return -EINVAL;
 
 	ret = tb_port_write(port, &scale, TB_CFG_PORT,
-			    port->cap_adap + ADP_USB3_CS_3, 1);
+			    port->cap_adap + ADP_USB3_GX_CS_3, 1);
 	if (ret)
 		return ret;
 
-	ubw = mbps_to_usb3_bw(upstream_bw, scale);
-	dbw = mbps_to_usb3_bw(downstream_bw, scale);
+	ubw = mbps_to_usb3_gx_bw(upstream_bw, scale);
+	dbw = mbps_to_usb3_gx_bw(downstream_bw, scale);
 
 	tb_port_dbg(port, "scaled bandwidth %u/%u, scale %u\n", ubw, dbw, scale);
 
 	ret = tb_port_read(port, &val, TB_CFG_PORT,
-			   port->cap_adap + ADP_USB3_CS_2, 1);
+			   port->cap_adap + ADP_USB3_GX_CS_2, 1);
 	if (ret)
 		return ret;
 
-	val &= ~(ADP_USB3_CS_2_AUBW_MASK | ADP_USB3_CS_2_ADBW_MASK);
-	val |= dbw << ADP_USB3_CS_2_ADBW_SHIFT;
+	val &= ~(ADP_USB3_GX_CS_2_AUBW_MASK | ADP_USB3_GX_CS_2_ADBW_MASK);
+	val |= dbw << ADP_USB3_GX_CS_2_ADBW_SHIFT;
 	val |= ubw;
 
 	return tb_port_write(port, &val, TB_CFG_PORT,
-			     port->cap_adap + ADP_USB3_CS_2, 1);
+			     port->cap_adap + ADP_USB3_GX_CS_2, 1);
 }
 
 /**
- * usb4_usb3_port_allocate_bandwidth() - Allocate bandwidth for USB3
- * @port: USB3 adapter port
+ * usb4_usb3_gx_port_allocate_bandwidth() - Allocate bandwidth for USB3 Gen X
+ * @port: USB3 Gen X adapter
  * @upstream_bw: New upstream bandwidth
  * @downstream_bw: New downstream bandwidth
  *
  * This can be used to set how much bandwidth is allocated for the USB3
  * tunneled isochronous traffic. @upstream_bw and @downstream_bw are the
- * new values programmed to the USB3 adapter allocation registers. If
+ * new values programmed to the USB3 Gen X adapter allocation registers. If
  * the values are lower than what is currently consumed the allocation
  * is set to what is currently consumed instead (consumed bandwidth
  * cannot be taken away by CM). The actual new values are returned in
@@ -2453,17 +2453,17 @@ static int usb4_usb3_port_write_allocated_bandwidth(struct tb_port *port,
  *
  * Return: %0 on success, negative errno otherwise.
  */
-int usb4_usb3_port_allocate_bandwidth(struct tb_port *port, int *upstream_bw,
-				      int *downstream_bw)
+int usb4_usb3_gx_port_allocate_bandwidth(struct tb_port *port, int *upstream_bw,
+					 int *downstream_bw)
 {
 	int ret, consumed_up, consumed_down, allocate_up, allocate_down;
 
-	ret = usb4_usb3_port_set_cm_request(port);
+	ret = usb4_usb3_gx_port_set_cm_request(port);
 	if (ret)
 		return ret;
 
-	ret = usb4_usb3_port_read_consumed_bandwidth(port, &consumed_up,
-						     &consumed_down);
+	ret = usb4_usb3_gx_port_read_consumed_bandwidth(port, &consumed_up,
+							&consumed_down);
 	if (ret)
 		goto err_request;
 
@@ -2471,8 +2471,8 @@ int usb4_usb3_port_allocate_bandwidth(struct tb_port *port, int *upstream_bw,
 	allocate_up = max(*upstream_bw, consumed_up);
 	allocate_down = max(*downstream_bw, consumed_down);
 
-	ret = usb4_usb3_port_write_allocated_bandwidth(port, allocate_up,
-						       allocate_down);
+	ret = usb4_usb3_gx_port_write_allocated_bandwidth(port, allocate_up,
+							  allocate_down);
 	if (ret)
 		goto err_request;
 
@@ -2480,32 +2480,32 @@ int usb4_usb3_port_allocate_bandwidth(struct tb_port *port, int *upstream_bw,
 	*downstream_bw = allocate_down;
 
 err_request:
-	usb4_usb3_port_clear_cm_request(port);
+	usb4_usb3_gx_port_clear_cm_request(port);
 	return ret;
 }
 
 /**
- * usb4_usb3_port_release_bandwidth() - Release allocated USB3 bandwidth
- * @port: USB3 adapter port
+ * usb4_usb3_gx_port_release_bandwidth() - Release USB3 Gen X bandwidth
+ * @port: USB3 Gen X adapter
  * @upstream_bw: New allocated upstream bandwidth
  * @downstream_bw: New allocated downstream bandwidth
  *
- * Releases USB3 allocated bandwidth down to what is actually consumed.
+ * Releases USB3 Gen X allocated bandwidth down to what is actually consumed.
  * The new bandwidth is returned in @upstream_bw and @downstream_bw.
  *
  * Return: %0 on success, negative errno otherwise.
  */
-int usb4_usb3_port_release_bandwidth(struct tb_port *port, int *upstream_bw,
-				     int *downstream_bw)
+int usb4_usb3_gx_port_release_bandwidth(struct tb_port *port, int *upstream_bw,
+					int *downstream_bw)
 {
 	int ret, consumed_up, consumed_down;
 
-	ret = usb4_usb3_port_set_cm_request(port);
+	ret = usb4_usb3_gx_port_set_cm_request(port);
 	if (ret)
 		return ret;
 
-	ret = usb4_usb3_port_read_consumed_bandwidth(port, &consumed_up,
-						     &consumed_down);
+	ret = usb4_usb3_gx_port_read_consumed_bandwidth(port, &consumed_up,
+							&consumed_down);
 	if (ret)
 		goto err_request;
 
@@ -2518,8 +2518,8 @@ int usb4_usb3_port_release_bandwidth(struct tb_port *port, int *upstream_bw,
 	if (consumed_down < 900)
 		consumed_down = 900;
 
-	ret = usb4_usb3_port_write_allocated_bandwidth(port, consumed_up,
-						       consumed_down);
+	ret = usb4_usb3_gx_port_write_allocated_bandwidth(port, consumed_up,
+							  consumed_down);
 	if (ret)
 		goto err_request;
 
@@ -2527,7 +2527,7 @@ int usb4_usb3_port_release_bandwidth(struct tb_port *port, int *upstream_bw,
 	*downstream_bw = consumed_down;
 
 err_request:
-	usb4_usb3_port_clear_cm_request(port);
+	usb4_usb3_gx_port_clear_cm_request(port);
 	return ret;
 }
 

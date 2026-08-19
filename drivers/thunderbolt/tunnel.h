@@ -15,7 +15,7 @@ enum tb_tunnel_type {
 	TB_TUNNEL_PCI,
 	TB_TUNNEL_DP,
 	TB_TUNNEL_DMA,
-	TB_TUNNEL_USB3,
+	TB_TUNNEL_USB3_GX,
 };
 
 /**
@@ -127,10 +127,11 @@ bool tb_tunnel_match_dma(const struct tb_tunnel *tunnel,
 			 const struct tb_port *src, int src_in_hopid,
 			 int src_out_hopid, const struct tb_port *dst,
 			 int dst_in_hopid, int dst_out_hopid);
-struct tb_tunnel *tb_tunnel_discover_usb3(struct tb *tb, struct tb_port *down);
-struct tb_tunnel *tb_tunnel_alloc_usb3(struct tb *tb, struct tb_port *up,
-				       struct tb_port *down, int max_up,
-				       int max_down);
+struct tb_tunnel *tb_tunnel_discover_usb3_gx(struct tb *tb,
+					     struct tb_port *down);
+struct tb_tunnel *tb_tunnel_alloc_usb3_gx(struct tb *tb, struct tb_port *up,
+					  struct tb_port *down, int max_up,
+					  int max_down);
 
 void tb_tunnel_put(struct tb_tunnel *tunnel);
 int tb_tunnel_activate(struct tb_tunnel *tunnel);
@@ -182,9 +183,9 @@ static inline bool tb_tunnel_is_dma(const struct tb_tunnel *tunnel)
 	return tunnel->type == TB_TUNNEL_DMA;
 }
 
-static inline bool tb_tunnel_is_usb3(const struct tb_tunnel *tunnel)
+static inline bool tb_tunnel_is_usb3_gx(const struct tb_tunnel *tunnel)
 {
-	return tunnel->type == TB_TUNNEL_USB3;
+	return tunnel->type == TB_TUNNEL_USB3_GX;
 }
 
 static inline bool tb_tunnel_direction_downstream(const struct tb_tunnel *tunnel)
