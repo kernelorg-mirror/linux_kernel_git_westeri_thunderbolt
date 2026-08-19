@@ -70,6 +70,10 @@ static const struct credit_policy credit_policy[] = {
 		.common_first = true,
 		.single_user = true,
 	},
+	[TB_CREDITS_USB3_GT] = {
+		.pool = USB4_CREDIT_POOL_USB3_GT,
+		.common_first = true,
+	},
 	[TB_CREDITS_DMA] = {
 		.pool = USB4_CREDIT_POOL_DMA,
 		.common_first = true,
@@ -82,6 +86,7 @@ static const char * const pool_names[] = {
 	[USB4_CREDIT_POOL_DP] = "DP",
 	[USB4_CREDIT_POOL_PCI] = "PCIe",
 	[USB4_CREDIT_POOL_USB3_GX] = "USB3-GenX",
+	[USB4_CREDIT_POOL_USB3_GT] = "USB3-GenT",
 	[USB4_CREDIT_POOL_DMA] = "DMA",
 };
 
@@ -192,6 +197,10 @@ static unsigned int usb4_port_pool_min_credits(const struct tb_port *port,
 		if (tb_acpi_may_tunnel_usb3() && sw->max_usb3_gx_credits > 0)
 			return min(MIN_USB3_CREDITS, sw->max_usb3_gx_credits);
 		break;
+	case USB4_CREDIT_POOL_USB3_GT:
+		if (tb_acpi_may_tunnel_usb3() && sw->max_usb3_gt_credits > 0)
+			return min(MIN_USB3_CREDITS, sw->max_usb3_gt_credits);
+		break;
 	case USB4_CREDIT_POOL_DMA:
 		if (tb_acpi_is_xdomain_allowed())
 			return MIN_DMA_CREDITS;
@@ -267,6 +276,7 @@ static void usb4_port_init_credit_pools(struct tb_port *port)
 	usb4_port_reserve_credits(port, USB4_CREDIT_POOL_DP);
 	usb4_port_reserve_credits(port, USB4_CREDIT_POOL_PCI);
 	usb4_port_reserve_credits(port, USB4_CREDIT_POOL_USB3_GX);
+	usb4_port_reserve_credits(port, USB4_CREDIT_POOL_USB3_GT);
 	usb4_port_reserve_credits(port, USB4_CREDIT_POOL_DMA);
 }
 
@@ -589,6 +599,16 @@ int tb_hop_alloc_credits(struct tb_path_hop *hop, enum tb_credit_type type,
 		case TB_CREDITS_USB3_GX:
 			max = sw->max_usb3_gx_credits;
 			min = min(MIN_USB3_CREDITS, max);
+			break;
+		case TB_CREDITS_USB3_GT:
+			/*
+			 * Router in the middle may not have GenT
+			 * adapters and therefore not set baMaxUSB3GenT
+			 * either so make sure we have at least the
+			 * minimum.
+			 */
+			max = max(sw->max_usb3_gt_credits, MIN_USB3_CREDITS);
+			min = MIN_USB3_CREDITS;
 			break;
 		case TB_CREDITS_DMA:
 			max = tb_switch_dma_credits(sw);

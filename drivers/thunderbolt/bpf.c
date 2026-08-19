@@ -118,6 +118,9 @@ static int tb_bpf_ops_btf_struct_access(struct bpf_verifier_log *log,
 		case offsetof(struct tb_switch, max_dma_credits):
 			end = offsetofend(struct tb_switch, max_dma_credits);
 			break;
+		case offsetof(struct tb_switch, max_usb3_gt_credits):
+			end = offsetofend(struct tb_switch, max_usb3_gt_credits);
+			break;
 		default:
 			bpf_log(log, "no write support for tb_switch at %d\n", off);
 			return -EACCES;

@@ -439,6 +439,8 @@ static const char *tb_port_type(const struct tb_regs_port_header *port)
 		return "PCIe";
 	case 0x20:
 		return "USB3 Gen X";
+	case 0x21:
+		return "USB3 Gen T";
 	default:
 		return "unknown";
 	}

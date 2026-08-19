@@ -16,6 +16,7 @@ enum tb_tunnel_type {
 	TB_TUNNEL_DP,
 	TB_TUNNEL_DMA,
 	TB_TUNNEL_USB3_GX,
+	TB_TUNNEL_USB3_GT,
 };
 
 /**
@@ -60,6 +61,10 @@ enum tb_tunnel_state {
  *	      Only set if the bandwidth needs to be limited.
  * @allocated_up: Allocated upstream bandwidth (only for USB3)
  * @allocated_down: Allocated downstream bandwidth (only for USB3)
+ * @gt_down_index: Gen T port index within the downstream adapter
+ *		   (only for USB3 Gen T)
+ * @gt_up_index: Gen T port index within the upstream adapter
+ *		 (only for USB3 Gen T)
  * @bw_mode: DP bandwidth allocation mode registers can be used to
  *	     determine consumed and allocated bandwidth
  * @dprx_started: DPRX negotiation was started (tb_dp_dprx_start() was called for it)
@@ -98,6 +103,8 @@ struct tb_tunnel {
 	int max_down;
 	int allocated_up;
 	int allocated_down;
+	unsigned int gt_down_index;
+	unsigned int gt_up_index;
 	bool bw_mode;
 	bool dprx_started;
 	bool dprx_canceled;
@@ -131,6 +138,13 @@ struct tb_tunnel *tb_tunnel_discover_usb3_gx(struct tb *tb,
 					     struct tb_port *down);
 struct tb_tunnel *tb_tunnel_alloc_usb3_gx(struct tb *tb, struct tb_port *up,
 					  struct tb_port *down, int max_up,
+					  int max_down);
+struct tb_tunnel *tb_tunnel_discover_usb3_gt(struct tb *tb, struct tb_port *down,
+					     unsigned int down_index);
+struct tb_tunnel *tb_tunnel_alloc_usb3_gt(struct tb *tb, struct tb_port *up,
+					  unsigned int up_index,
+					  struct tb_port *down,
+					  unsigned int down_index, int max_up,
 					  int max_down);
 
 void tb_tunnel_put(struct tb_tunnel *tunnel);
@@ -186,6 +200,16 @@ static inline bool tb_tunnel_is_dma(const struct tb_tunnel *tunnel)
 static inline bool tb_tunnel_is_usb3_gx(const struct tb_tunnel *tunnel)
 {
 	return tunnel->type == TB_TUNNEL_USB3_GX;
+}
+
+static inline bool tb_tunnel_is_usb3_gt(const struct tb_tunnel *tunnel)
+{
+	return tunnel->type == TB_TUNNEL_USB3_GT;
+}
+
+static inline bool tb_tunnel_is_usb3(const struct tb_tunnel *tunnel)
+{
+	return tb_tunnel_is_usb3_gx(tunnel) || tb_tunnel_is_usb3_gt(tunnel);
 }
 
 static inline bool tb_tunnel_direction_downstream(const struct tb_tunnel *tunnel)
