@@ -182,11 +182,11 @@ static struct tb_switch *alloc_host(struct kunit *test)
 	sw->ports[10].disabled = true;
 	sw->ports[11].disabled = true;
 
-	sw->ports[12].config.type = TB_TYPE_USB3_DOWN;
+	sw->ports[12].config.type = TB_TYPE_USB3_GX_DOWN;
 	sw->ports[12].config.max_in_hop_id = 8;
 	sw->ports[12].config.max_out_hop_id = 8;
 
-	sw->ports[13].config.type = TB_TYPE_USB3_DOWN;
+	sw->ports[13].config.type = TB_TYPE_USB3_GX_DOWN;
 	sw->ports[13].config.max_in_hop_id = 8;
 	sw->ports[13].config.max_out_hop_id = 8;
 
@@ -205,7 +205,7 @@ static struct tb_switch *alloc_host_usb4(struct kunit *test)
 
 	sw->generation = 4;
 	sw->credit_allocation = true;
-	sw->max_usb3_credits = 32;
+	sw->max_usb3_gx_credits = 32;
 	sw->min_dp_aux_credits = 1;
 	sw->min_dp_main_credits = 0;
 	sw->max_pcie_credits = 64;
@@ -339,19 +339,19 @@ static struct tb_switch *alloc_dev_default(struct kunit *test,
 
 	sw->ports[15].disabled = true;
 
-	sw->ports[16].config.type = TB_TYPE_USB3_UP;
+	sw->ports[16].config.type = TB_TYPE_USB3_GX_UP;
 	sw->ports[16].config.max_in_hop_id = 8;
 	sw->ports[16].config.max_out_hop_id = 8;
 
-	sw->ports[17].config.type = TB_TYPE_USB3_DOWN;
+	sw->ports[17].config.type = TB_TYPE_USB3_GX_DOWN;
 	sw->ports[17].config.max_in_hop_id = 8;
 	sw->ports[17].config.max_out_hop_id = 8;
 
-	sw->ports[18].config.type = TB_TYPE_USB3_DOWN;
+	sw->ports[18].config.type = TB_TYPE_USB3_GX_DOWN;
 	sw->ports[18].config.max_in_hop_id = 8;
 	sw->ports[18].config.max_out_hop_id = 8;
 
-	sw->ports[19].config.type = TB_TYPE_USB3_DOWN;
+	sw->ports[19].config.type = TB_TYPE_USB3_GX_DOWN;
 	sw->ports[19].config.max_in_hop_id = 8;
 	sw->ports[19].config.max_out_hop_id = 8;
 
@@ -440,7 +440,7 @@ static struct tb_switch *alloc_dev_without_dp(struct kunit *test,
 
 	sw->generation = 4;
 	sw->credit_allocation = true;
-	sw->max_usb3_credits = 109;
+	sw->max_usb3_gx_credits = 109;
 	sw->min_dp_aux_credits = 0;
 	sw->min_dp_main_credits = 0;
 	sw->max_pcie_credits = 30;
@@ -462,7 +462,7 @@ static struct tb_switch *alloc_dev_usb4(struct kunit *test,
 
 	sw->generation = 4;
 	sw->credit_allocation = true;
-	sw->max_usb3_credits = 14;
+	sw->max_usb3_gx_credits = 14;
 	sw->min_dp_aux_credits = 1;
 	sw->min_dp_main_credits = 18;
 	sw->max_pcie_credits = 32;
@@ -1773,14 +1773,14 @@ static void tb_test_tunnel_3dp(struct kunit *test)
 	usb4_switch_free_credit_pools(host);
 }
 
-static void tb_test_tunnel_usb3(struct kunit *test)
+static void tb_test_tunnel_usb3_gx(struct kunit *test)
 {
 	struct tb_switch *host, *dev1, *dev2;
 	struct tb_tunnel *tunnel1, *tunnel2;
 	struct tb_port *down, *up;
 
 	/*
-	 * Create USB3 tunnel between host and two devices.
+	 * Create USB3 Gen X tunnel between host and two devices.
 	 *
 	 *   [Host]
 	 *    1 |
@@ -1800,9 +1800,9 @@ static void tb_test_tunnel_usb3(struct kunit *test)
 
 	down = &host->ports[12];
 	up = &dev1->ports[16];
-	tunnel1 = tb_tunnel_alloc_usb3(NULL, up, down, 0, 0);
+	tunnel1 = tb_tunnel_alloc_usb3_gx(NULL, up, down, 0, 0);
 	KUNIT_ASSERT_NOT_NULL(test, tunnel1);
-	KUNIT_EXPECT_EQ(test, tunnel1->type, TB_TUNNEL_USB3);
+	KUNIT_EXPECT_EQ(test, tunnel1->type, TB_TUNNEL_USB3_GX);
 	KUNIT_EXPECT_PTR_EQ(test, tunnel1->src_port, down);
 	KUNIT_EXPECT_PTR_EQ(test, tunnel1->dst_port, up);
 	KUNIT_ASSERT_EQ(test, tunnel1->npaths, 2);
@@ -1815,9 +1815,9 @@ static void tb_test_tunnel_usb3(struct kunit *test)
 
 	down = &dev1->ports[17];
 	up = &dev2->ports[16];
-	tunnel2 = tb_tunnel_alloc_usb3(NULL, up, down, 0, 0);
+	tunnel2 = tb_tunnel_alloc_usb3_gx(NULL, up, down, 0, 0);
 	KUNIT_ASSERT_NOT_NULL(test, tunnel2);
-	KUNIT_EXPECT_EQ(test, tunnel2->type, TB_TUNNEL_USB3);
+	KUNIT_EXPECT_EQ(test, tunnel2->type, TB_TUNNEL_USB3_GX);
 	KUNIT_EXPECT_PTR_EQ(test, tunnel2->src_port, down);
 	KUNIT_EXPECT_PTR_EQ(test, tunnel2->dst_port, up);
 	KUNIT_ASSERT_EQ(test, tunnel2->npaths, 2);
@@ -2651,7 +2651,7 @@ static void tb_test_credit_alloc_reserve_below_min(struct kunit *test)
 		usb4_credit_pool_total(&port->credit_pool[USB4_CREDIT_POOL_PCI]),
 		0U);
 	KUNIT_EXPECT_EQ(test,
-		usb4_credit_pool_total(&port->credit_pool[USB4_CREDIT_POOL_USB3]),
+		usb4_credit_pool_total(&port->credit_pool[USB4_CREDIT_POOL_USB3_GX]),
 		2U);
 	KUNIT_EXPECT_EQ(test,
 		usb4_credit_pool_total(&port->credit_pool[USB4_CREDIT_POOL_DMA]),
@@ -2772,7 +2772,7 @@ static void tb_test_credit_alloc_dp(struct kunit *test)
 	usb4_switch_free_credit_pools(host);
 }
 
-static void tb_test_credit_alloc_usb3(struct kunit *test)
+static void tb_test_credit_alloc_usb3_gx(struct kunit *test)
 {
 	struct tb_switch *host, *dev;
 	struct tb_port *up, *down;
@@ -2787,7 +2787,7 @@ static void tb_test_credit_alloc_usb3(struct kunit *test)
 
 	down = &host->ports[12];
 	up = &dev->ports[16];
-	tunnel = tb_tunnel_alloc_usb3(NULL, up, down, 0, 0);
+	tunnel = tb_tunnel_alloc_usb3_gx(NULL, up, down, 0, 0);
 	KUNIT_ASSERT_NOT_NULL(test, tunnel);
 	KUNIT_ASSERT_EQ(test, tunnel->npaths, (size_t)2);
 
@@ -2813,7 +2813,7 @@ static void tb_test_credit_alloc_usb3(struct kunit *test)
 	usb4_switch_free_credit_pools(host);
 }
 
-static void tb_test_credit_alloc_usb3_reserve(struct kunit *test)
+static void tb_test_credit_alloc_usb3_gx_reserve(struct kunit *test)
 {
 	unsigned int host_used, dev_used;
 	struct tb_port *host_port, *dev_port;
@@ -2832,15 +2832,15 @@ static void tb_test_credit_alloc_usb3_reserve(struct kunit *test)
 	host_used = tb_test_common_used(host_port);
 	dev_used = tb_test_common_used(dev_port);
 
-	tb_test_check_reserve(test, host_port, USB4_CREDIT_POOL_USB3, 2,
+	tb_test_check_reserve(test, host_port, USB4_CREDIT_POOL_USB3_GX, 2,
 			      host_used);
-	tb_test_check_reserve(test, dev_port, USB4_CREDIT_POOL_USB3, 2,
+	tb_test_check_reserve(test, dev_port, USB4_CREDIT_POOL_USB3_GX, 2,
 			      dev_used);
 
 	/* The second round makes sure the release put everything back */
 	for (i = 0; i < 2; i++) {
-		tunnel = tb_tunnel_alloc_usb3(NULL, &dev->ports[16],
-					      &host->ports[12], 0, 0);
+		tunnel = tb_tunnel_alloc_usb3_gx(NULL, &dev->ports[16],
+						 &host->ports[12], 0, 0);
 		KUNIT_ASSERT_NOT_NULL(test, tunnel);
 		KUNIT_ASSERT_EQ(test, tunnel->npaths, (size_t)2);
 		KUNIT_ASSERT_PTR_EQ(test, tunnel->paths[0]->hops[1].in_port,
@@ -2850,18 +2850,18 @@ static void tb_test_credit_alloc_usb3_reserve(struct kunit *test)
 
 		/*
 		 * Both sides got their credits from the common pool so
-		 * the USB3 reserves were returned there.
+		 * the USB3 Gen X reserves were returned there.
 		 */
-		tb_test_check_reserve(test, host_port, USB4_CREDIT_POOL_USB3, 0,
+		tb_test_check_reserve(test, host_port, USB4_CREDIT_POOL_USB3_GX, 0,
 				      host_used - 2 + 32);
-		tb_test_check_reserve(test, dev_port, USB4_CREDIT_POOL_USB3, 0,
+		tb_test_check_reserve(test, dev_port, USB4_CREDIT_POOL_USB3_GX, 0,
 				      dev_used - 2 + 14);
 
 		tb_tunnel_put(tunnel);
 
-		tb_test_check_reserve(test, host_port, USB4_CREDIT_POOL_USB3, 2,
+		tb_test_check_reserve(test, host_port, USB4_CREDIT_POOL_USB3_GX, 2,
 				      host_used);
-		tb_test_check_reserve(test, dev_port, USB4_CREDIT_POOL_USB3, 2,
+		tb_test_check_reserve(test, dev_port, USB4_CREDIT_POOL_USB3_GX, 2,
 				      dev_used);
 	}
 
@@ -3889,8 +3889,9 @@ static struct tb_tunnel *TB_TEST_DP_TUNNEL2(struct kunit *test,
 	return dp_tunnel2;
 }
 
-static struct tb_tunnel *TB_TEST_USB3_TUNNEL(struct kunit *test,
-			struct tb_switch *host, struct tb_switch *dev)
+static struct tb_tunnel *
+TB_TEST_USB3_GX_TUNNEL(struct kunit *test, struct tb_switch *host,
+		       struct tb_switch *dev)
 {
 	struct tb_port *up, *down;
 	struct tb_tunnel *usb3_tunnel;
@@ -3898,7 +3899,7 @@ static struct tb_tunnel *TB_TEST_USB3_TUNNEL(struct kunit *test,
 
 	down = &host->ports[12];
 	up = &dev->ports[16];
-	usb3_tunnel = tb_tunnel_alloc_usb3(NULL, up, down, 0, 0);
+	usb3_tunnel = tb_tunnel_alloc_usb3_gx(NULL, up, down, 0, 0);
 	KUNIT_ASSERT_NOT_NULL(test, usb3_tunnel);
 	KUNIT_ASSERT_EQ(test, usb3_tunnel->npaths, (size_t)2);
 
@@ -3986,9 +3987,9 @@ static void tb_test_credit_alloc_all(struct kunit *test)
 	struct tb_switch *host, *dev;
 
 	/*
-	 * Create PCIe, 2 x DP, USB 3.x and two DMA tunnels from host to
-	 * device. Expectation is that all these can be established with
-	 * the default credit allocation found in Intel hardware.
+	 * Create PCIe, 2 x DP, USB3 Gen X and two DMA tunnels from host
+	 * to device. Expectation is that all these can be established
+	 * with the default credit allocation found in Intel hardware.
 	 */
 
 	host = alloc_host_usb4(test);
@@ -4000,7 +4001,7 @@ static void tb_test_credit_alloc_all(struct kunit *test)
 	pcie_tunnel = TB_TEST_PCIE_TUNNEL(test, host, dev);
 	dp_tunnel1 = TB_TEST_DP_TUNNEL1(test, host, dev);
 	dp_tunnel2 = TB_TEST_DP_TUNNEL2(test, host, dev);
-	usb3_tunnel = TB_TEST_USB3_TUNNEL(test, host, dev);
+	usb3_tunnel = TB_TEST_USB3_GX_TUNNEL(test, host, dev);
 	/*
 	 * PCIe and USB3 Gen X got their credits from the common pool so
 	 * their minimum (6 + 2) is back there. After all the above we
@@ -4542,7 +4543,7 @@ static struct kunit_case tb_test_cases[] = {
 	KUNIT_CASE(tb_test_tunnel_dp_max_length),
 	KUNIT_CASE(tb_test_tunnel_3dp),
 	KUNIT_CASE(tb_test_tunnel_port_on_path),
-	KUNIT_CASE(tb_test_tunnel_usb3),
+	KUNIT_CASE(tb_test_tunnel_usb3_gx),
 	KUNIT_CASE(tb_test_tunnel_dma),
 	KUNIT_CASE(tb_test_tunnel_dma_rx),
 	KUNIT_CASE(tb_test_tunnel_dma_tx),
@@ -4559,10 +4560,10 @@ static struct kunit_case tb_test_cases[] = {
 	KUNIT_CASE(tb_test_credit_alloc_pcie_reserve),
 	KUNIT_CASE(tb_test_credit_alloc_pcie_from_reserve),
 	KUNIT_CASE(tb_test_credit_alloc_reserve_below_min),
-	KUNIT_CASE(tb_test_credit_alloc_usb3_reserve),
+	KUNIT_CASE(tb_test_credit_alloc_usb3_gx_reserve),
 	KUNIT_CASE(tb_test_credit_alloc_without_dp),
 	KUNIT_CASE(tb_test_credit_alloc_dp),
-	KUNIT_CASE(tb_test_credit_alloc_usb3),
+	KUNIT_CASE(tb_test_credit_alloc_usb3_gx),
 	KUNIT_CASE(tb_test_credit_alloc_dma),
 	KUNIT_CASE(tb_test_credit_alloc_dma_multiple),
 	KUNIT_CASE(tb_test_credit_alloc_dma_shared),

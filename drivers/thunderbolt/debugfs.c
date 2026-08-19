@@ -22,7 +22,7 @@
 #define PORT_CAP_V2_PCIE_LEN	2
 #define PORT_CAP_POWER_LEN	2
 #define PORT_CAP_LANE_LEN	3
-#define PORT_CAP_USB3_LEN	5
+#define PORT_CAP_USB3_GX_LEN	5
 #define PORT_CAP_DP_V1_LEN	9
 #define PORT_CAP_DP_V2_LEN	14
 #define PORT_CAP_TMU_V1_LEN	8
@@ -2115,9 +2115,9 @@ static void port_cap_show(struct tb_port *port, struct seq_file *s,
 				length = PORT_CAP_DP_V2_LEN;
 		} else if (tb_port_is_dpout(port)) {
 			length = PORT_CAP_DP_V1_LEN;
-		} else if (tb_port_is_usb3_down(port) ||
-			   tb_port_is_usb3_up(port)) {
-			length = PORT_CAP_USB3_LEN;
+		} else if (tb_port_is_usb3_gx_down(port) ||
+			   tb_port_is_usb3_gx_up(port)) {
+			length = PORT_CAP_USB3_GX_LEN;
 		} else {
 			seq_printf(s, "0x%04x <unsupported capability 0x%02x>\n",
 				   cap, header.basic.cap);

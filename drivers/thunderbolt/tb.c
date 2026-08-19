@@ -428,8 +428,8 @@ static void tb_switch_discover_tunnels(struct tb_switch *sw,
 			tunnel = tb_tunnel_discover_pci(tb, port);
 			break;
 
-		case TB_TYPE_USB3_DOWN:
-			tunnel = tb_tunnel_discover_usb3(tb, port);
+		case TB_TYPE_USB3_GX_DOWN:
+			tunnel = tb_tunnel_discover_usb3_gx(tb, port);
 			break;
 
 		default:
@@ -504,13 +504,13 @@ static void tb_remove_xdomain(struct tb_port *port)
 	tb_xdomain_put(xd);
 }
 
-static struct tb_port *tb_find_usb3_down(struct tb_switch *sw,
-					 const struct tb_port *port)
+static struct tb_port *
+tb_find_usb3_gx_down(struct tb_switch *sw, const struct tb_port *port)
 {
 	struct tb_port *down;
 
-	down = usb4_switch_map_usb3_down(sw, port);
-	if (down && !tb_usb3_port_is_enabled(down))
+	down = usb4_switch_map_usb3_gx_down(sw, port);
+	if (down && !tb_usb3_gx_port_is_enabled(down))
 		return down;
 	return NULL;
 }
@@ -533,9 +533,9 @@ static struct tb_tunnel *tb_find_tunnel(struct tb *tb, enum tb_tunnel_type type,
 	return NULL;
 }
 
-static struct tb_tunnel *tb_find_first_usb3_tunnel(struct tb *tb,
-						   struct tb_port *src_port,
-						   struct tb_port *dst_port)
+static struct tb_tunnel *
+tb_find_first_usb3_gx_tunnel(struct tb *tb, struct tb_port *src_port,
+			     struct tb_port *dst_port)
 {
 	struct tb_port *port, *usb3_down;
 	struct tb_switch *sw;
@@ -553,11 +553,11 @@ static struct tb_tunnel *tb_find_first_usb3_tunnel(struct tb *tb,
 	/* Find the downstream USB4 port that leads to this router */
 	port = tb_port_at(tb_route(sw), tb->root_switch);
 	/* Find the corresponding host router USB3 downstream port */
-	usb3_down = usb4_switch_map_usb3_down(tb->root_switch, port);
+	usb3_down = usb4_switch_map_usb3_gx_down(tb->root_switch, port);
 	if (!usb3_down)
 		return NULL;
 
-	return tb_find_tunnel(tb, TB_TUNNEL_USB3, usb3_down, NULL);
+	return tb_find_tunnel(tb, TB_TUNNEL_USB3_GX, usb3_down, NULL);
 }
 
 /**
@@ -588,9 +588,9 @@ static int tb_consumed_usb3_pcie_bandwidth(struct tb *tb,
 
 	*consumed_up = *consumed_down = 0;
 
-	tunnel = tb_find_first_usb3_tunnel(tb, src_port, dst_port);
-	if (tunnel && !tb_port_is_usb3_down(src_port) &&
-	    !tb_port_is_usb3_up(dst_port)) {
+	tunnel = tb_find_first_usb3_gx_tunnel(tb, src_port, dst_port);
+	if (tunnel && !tb_port_is_usb3_gx_down(src_port) &&
+	    !tb_port_is_usb3_gx_up(dst_port)) {
 		int ret;
 
 		ret = tb_tunnel_consumed_bandwidth(tunnel, consumed_up,
@@ -897,7 +897,7 @@ static int tb_release_unused_usb3_bandwidth(struct tb *tb,
 {
 	struct tb_tunnel *tunnel;
 
-	tunnel = tb_find_first_usb3_tunnel(tb, src_port, dst_port);
+	tunnel = tb_find_first_usb3_gx_tunnel(tb, src_port, dst_port);
 	return tunnel ? tb_tunnel_release_unused_bandwidth(tunnel) : 0;
 }
 
@@ -907,7 +907,7 @@ static void tb_reclaim_usb3_bandwidth(struct tb *tb, struct tb_port *src_port,
 	int ret, available_up, available_down;
 	struct tb_tunnel *tunnel;
 
-	tunnel = tb_find_first_usb3_tunnel(tb, src_port, dst_port);
+	tunnel = tb_find_first_usb3_gx_tunnel(tb, src_port, dst_port);
 	if (!tunnel)
 		return;
 
@@ -943,7 +943,7 @@ static int tb_tunnel_usb3(struct tb *tb, struct tb_switch *sw)
 		return 0;
 	}
 
-	up = tb_switch_find_port(sw, TB_TYPE_USB3_UP);
+	up = tb_switch_find_port(sw, TB_TYPE_USB3_GX_UP);
 	if (!up)
 		return 0;
 
@@ -955,7 +955,7 @@ static int tb_tunnel_usb3(struct tb *tb, struct tb_switch *sw)
 	 * be found right above this switch.
 	 */
 	port = tb_switch_downstream_port(sw);
-	down = tb_find_usb3_down(parent, port);
+	down = tb_find_usb3_gx_down(parent, port);
 	if (!down)
 		return 0;
 
@@ -966,8 +966,8 @@ static int tb_tunnel_usb3(struct tb *tb, struct tb_switch *sw)
 		 * port enabled. Otherwise the chain is not complete and
 		 * there is no point setting up a new tunnel.
 		 */
-		parent_up = tb_switch_find_port(parent, TB_TYPE_USB3_UP);
-		if (!parent_up || tb_usb3_port_is_enabled(parent_up) != 1)
+		parent_up = tb_switch_find_port(parent, TB_TYPE_USB3_GX_UP);
+		if (!parent_up || tb_usb3_gx_port_is_enabled(parent_up) != 1)
 			return 0;
 
 		/* Make all unused bandwidth available for the new tunnel */
@@ -981,7 +981,7 @@ static int tb_tunnel_usb3(struct tb *tb, struct tb_switch *sw)
 	if (ret)
 		goto err_reclaim;
 
-	tb_port_dbg(up, "available bandwidth for new USB3 tunnel %d/%d Mb/s\n",
+	tb_port_dbg(up, "available bandwidth for new USB3 Gen X tunnel %d/%d Mb/s\n",
 		    available_up, available_down);
 
 	/*
@@ -990,11 +990,11 @@ static int tb_tunnel_usb3(struct tb *tb, struct tb_switch *sw)
 	 * properly.
 	 */
 	if (available_up < 1500 || available_down < 1500)
-		tb_tunnel_event(tb, TB_TUNNEL_LOW_BANDWIDTH, TB_TUNNEL_USB3,
-				down, up);
+		tb_tunnel_event(tb, TB_TUNNEL_LOW_BANDWIDTH,
+				TB_TUNNEL_USB3_GX, down, up);
 
-	tunnel = tb_tunnel_alloc_usb3(tb, up, down, available_up,
-				      available_down);
+	tunnel = tb_tunnel_alloc_usb3_gx(tb, up, down, available_up,
+					 available_down);
 	if (!tunnel) {
 		ret = -ENOMEM;
 		goto err_reclaim;
@@ -1002,7 +1002,7 @@ static int tb_tunnel_usb3(struct tb *tb, struct tb_switch *sw)
 
 	if (tb_tunnel_activate(tunnel)) {
 		tb_port_info(up,
-			     "USB3 tunnel activation failed, aborting\n");
+			     "USB3 Gen X tunnel activation failed, aborting\n");
 		ret = -EIO;
 		goto err_free;
 	}
@@ -1779,7 +1779,7 @@ static void tb_deactivate_and_free_tunnel(struct tb_tunnel *tunnel)
 		pm_runtime_put_autosuspend(&src_port->sw->dev);
 		fallthrough;
 
-	case TB_TUNNEL_USB3:
+	case TB_TUNNEL_USB3_GX:
 		tb_reclaim_usb3_bandwidth(tb, src_port, dst_port);
 		break;
 
@@ -3371,7 +3371,7 @@ static int tb_resume_noirq(struct tb *tb, bool hibernate)
 		 * If we have it saved assume the restore kernel had it
 		 * as well.
 		 */
-		if (usb3_delay && tb_tunnel_is_usb3(tunnel)) {
+		if (usb3_delay && tb_tunnel_is_usb3_gx(tunnel)) {
 			msleep(500);
 			usb3_delay = false;
 		}

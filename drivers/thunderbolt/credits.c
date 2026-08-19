@@ -65,8 +65,8 @@ static const struct credit_policy credit_policy[] = {
 		.common_first = true,
 		.single_user = true,
 	},
-	[TB_CREDITS_USB3] = {
-		.pool = USB4_CREDIT_POOL_USB3,
+	[TB_CREDITS_USB3_GX] = {
+		.pool = USB4_CREDIT_POOL_USB3_GX,
 		.common_first = true,
 		.single_user = true,
 	},
@@ -81,7 +81,7 @@ static const char * const pool_names[] = {
 	[USB4_CREDIT_POOL_COMMON] = "common",
 	[USB4_CREDIT_POOL_DP] = "DP",
 	[USB4_CREDIT_POOL_PCI] = "PCIe",
-	[USB4_CREDIT_POOL_USB3] = "USB3",
+	[USB4_CREDIT_POOL_USB3_GX] = "USB3-GenX",
 	[USB4_CREDIT_POOL_DMA] = "DMA",
 };
 
@@ -188,9 +188,9 @@ static unsigned int usb4_port_pool_min_credits(const struct tb_port *port,
 		if (tb_acpi_may_tunnel_pcie() && sw->max_pcie_credits > 0)
 			return min(MIN_PCIE_CREDITS, sw->max_pcie_credits);
 		break;
-	case USB4_CREDIT_POOL_USB3:
-		if (tb_acpi_may_tunnel_usb3() && sw->max_usb3_credits > 0)
-			return min(MIN_USB3_CREDITS, sw->max_usb3_credits);
+	case USB4_CREDIT_POOL_USB3_GX:
+		if (tb_acpi_may_tunnel_usb3() && sw->max_usb3_gx_credits > 0)
+			return min(MIN_USB3_CREDITS, sw->max_usb3_gx_credits);
 		break;
 	case USB4_CREDIT_POOL_DMA:
 		if (tb_acpi_is_xdomain_allowed())
@@ -266,7 +266,7 @@ static void usb4_port_init_credit_pools(struct tb_port *port)
 	/* The order sets the priority when there are not enough credits */
 	usb4_port_reserve_credits(port, USB4_CREDIT_POOL_DP);
 	usb4_port_reserve_credits(port, USB4_CREDIT_POOL_PCI);
-	usb4_port_reserve_credits(port, USB4_CREDIT_POOL_USB3);
+	usb4_port_reserve_credits(port, USB4_CREDIT_POOL_USB3_GX);
 	usb4_port_reserve_credits(port, USB4_CREDIT_POOL_DMA);
 }
 
@@ -586,8 +586,8 @@ int tb_hop_alloc_credits(struct tb_path_hop *hop, enum tb_credit_type type,
 			max = sw->max_pcie_credits;
 			min = min(MIN_PCIE_CREDITS, max);
 			break;
-		case TB_CREDITS_USB3:
-			max = sw->max_usb3_credits;
+		case TB_CREDITS_USB3_GX:
+			max = sw->max_usb3_gx_credits;
 			min = min(MIN_USB3_CREDITS, max);
 			break;
 		case TB_CREDITS_DMA:
@@ -618,7 +618,7 @@ int tb_hop_alloc_credits(struct tb_path_hop *hop, enum tb_credit_type type,
 			ret = 1;
 			break;
 		case TB_CREDITS_PCI:
-		case TB_CREDITS_USB3:
+		case TB_CREDITS_USB3_GX:
 			if (tb_port_is_null(port))
 				ret = port->bonded ? 32 : 16;
 			else

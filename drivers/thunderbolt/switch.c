@@ -438,7 +438,7 @@ static const char *tb_port_type(const struct tb_regs_port_header *port)
 	case 0x10:
 		return "PCIe";
 	case 0x20:
-		return "USB";
+		return "USB3 Gen X";
 	default:
 		return "unknown";
 	}
@@ -1438,41 +1438,41 @@ static bool tb_port_resume(struct tb_port *port)
 }
 
 /**
- * tb_usb3_port_is_enabled() - Is the USB3 adapter port enabled
- * @port: USB3 adapter port to check
+ * tb_usb3_gx_port_is_enabled() - Is the USB3 Gen X adapter enabled
+ * @port: USB3 Gen X adapter to check
  *
  * Return: %1 if port is enabled, %0 if not and negative errno in case
  * of error.
  */
-int tb_usb3_port_is_enabled(struct tb_port *port)
+int tb_usb3_gx_port_is_enabled(struct tb_port *port)
 {
 	u32 data;
 	int ret;
 
 	ret = tb_port_read(port, &data, TB_CFG_PORT,
-			   port->cap_adap + ADP_USB3_CS_0, 1);
+			   port->cap_adap + ADP_USB3_GX_CS_0, 1);
 	if (ret)
 		return ret;
 
-	return !!(data & ADP_USB3_CS_0_PE);
+	return !!(data & ADP_USB3_GX_CS_0_PE);
 }
 
 /**
- * tb_usb3_port_enable() - Enable USB3 adapter port
- * @port: USB3 adapter port to enable
- * @enable: Enable/disable the USB3 adapter
+ * tb_usb3_gx_port_enable() - Enable USB3 Gen X adapter
+ * @port: USB3 Gen X adapter to enable
+ * @enable: Enable/disable the USB3 Gen X adapter
  *
  * Return: %0 on success, negative errno otherwise.
  */
-int tb_usb3_port_enable(struct tb_port *port, bool enable)
+int tb_usb3_gx_port_enable(struct tb_port *port, bool enable)
 {
-	u32 word = enable ? (ADP_USB3_CS_0_PE | ADP_USB3_CS_0_V)
-			  : ADP_USB3_CS_0_V;
+	u32 word = enable ? (ADP_USB3_GX_CS_0_PE | ADP_USB3_GX_CS_0_V)
+			  : ADP_USB3_GX_CS_0_V;
 
 	if (!port->cap_adap)
 		return -ENXIO;
 	return tb_port_write(port, &word, TB_CFG_PORT,
-			     port->cap_adap + ADP_USB3_CS_0, 1);
+			     port->cap_adap + ADP_USB3_GX_CS_0, 1);
 }
 
 /**
@@ -1732,9 +1732,9 @@ static int tb_switch_reset_host_ports(struct tb_switch *sw)
 			 */
 			if (tb_switch_is_usb4(sw) && !port->usb4)
 				continue;
-		} else if (tb_port_is_usb3_down(port) ||
-			   tb_port_is_usb3_up(port)) {
-			tb_usb3_port_enable(port, false);
+		} else if (tb_port_is_usb3_gx_down(port) ||
+			   tb_port_is_usb3_gx_up(port)) {
+			tb_usb3_gx_port_enable(port, false);
 		} else if (tb_port_is_dpin(port) || tb_port_is_dpout(port)) {
 			tb_dp_port_enable(port, false);
 		} else if (tb_port_is_pcie_down(port) ||
