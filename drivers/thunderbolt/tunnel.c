@@ -34,6 +34,21 @@
 #define TB_USB3_GX_PRIORITY		3
 #define TB_USB3_GX_WEIGHT		2
 
+/* USB3 Gen T adapters HopID starts from 8 */
+#define TB_USB3_GT_HOPID		8
+
+#define TB_USB3_GT_PATH_DOWN		0
+#define TB_USB3_GT_PATH_UP		1
+
+#define TB_USB3_GT_PRIORITY		3
+#define TB_USB3_GT_WEIGHT		2
+
+/*
+ * Link commands aggregation is enabled if there are less than this many
+ * hubs between the host router and the device router.
+ */
+#define TB_USB3_GT_MAX_LCAE_HUBS	3
+
 /* DP adapters use HopID 8 for AUX and 9 for Video */
 #define TB_DP_AUX_TX_HOPID		8
 #define TB_DP_AUX_RX_HOPID		8
@@ -57,9 +72,12 @@
  * according to USB4 v2 Connection Manager guide. This ends up reserving
  * 1500 Mb/s for PCIe and 3000 Mb/s for USB 3.x Gen X taking weights into
  * account.
+ *
+ * For USB 3.x Gen T we reserve 1500 Mb/s.
  */
 #define USB4_V2_PCI_MIN_BANDWIDTH	(1500 * TB_PCI_WEIGHT)
 #define USB4_V2_USB3_GX_MIN_BANDWIDTH	(1500 * TB_USB3_GX_WEIGHT)
+#define USB4_V2_USB3_GT_MIN_BANDWIDTH	1500
 
 /*
  * According to VESA spec, the DPRX negotiation shall compete in 5
@@ -94,7 +112,7 @@ MODULE_PARM_DESC(alpm, "enable ALPM if supported (default: true)");
  * to make it easy to map the two. USB 3.x tunnels use "USB3" regardless
  * of the generation.
  */
-static const char * const tb_tunnel_names[] = { "PCI", "DP", "DMA", "USB3" };
+static const char * const tb_tunnel_names[] = { "PCI", "DP", "DMA", "USB3", "USB3" };
 
 static const char * const tb_event_names[] = {
 	[TB_TUNNEL_ACTIVATED] = "activated",
@@ -2283,6 +2301,325 @@ struct tb_tunnel *tb_tunnel_alloc_usb3_gx(struct tb *tb, struct tb_port *up,
 		tunnel->reclaim_available_bandwidth =
 			tb_usb3_gx_reclaim_available_bandwidth;
 	}
+
+	return tunnel;
+
+err_free:
+	tb_tunnel_put(tunnel);
+	return NULL;
+}
+
+static unsigned int tb_usb3_gt_link_rate(int bw)
+{
+	if (bw >= 120000)
+		return USB3_GT_LINK_RATE_120G;
+	if (bw >= 80000)
+		return USB3_GT_LINK_RATE_80G;
+	if (bw >= 40000)
+		return USB3_GT_LINK_RATE_40G;
+	if (bw >= 20000)
+		return USB3_GT_LINK_RATE_20G;
+	return USB3_GT_LINK_RATE_10G;
+}
+
+static int tb_usb3_gt_bandwidth(unsigned int rate)
+{
+	switch (rate) {
+	case USB3_GT_LINK_RATE_120G:
+		return 120000;
+	case USB3_GT_LINK_RATE_80G:
+		return 80000;
+	case USB3_GT_LINK_RATE_40G:
+		return 40000;
+	case USB3_GT_LINK_RATE_20G:
+		return 20000;
+	default:
+		return 10000;
+	}
+}
+
+static int tb_usb3_gt_init_link_rates(struct tb_tunnel *tunnel)
+{
+	unsigned int down_index = tunnel->gt_down_index;
+	unsigned int up_index = tunnel->gt_up_index;
+	unsigned int down_tx, down_rx, up_tx, up_rx;
+	struct tb_port *down = tunnel->src_port;
+	struct tb_port *up = tunnel->dst_port;
+	int ret;
+
+	ret = usb4_usb3_gt_port_max_link_rate(down, down_index, &down_tx,
+					      &down_rx);
+	if (ret)
+		return ret;
+
+	ret = usb4_usb3_gt_port_max_link_rate(up, up_index, &up_tx, &up_rx);
+	if (ret)
+		return ret;
+
+	down_tx = min(down_tx, up_rx);
+	up_tx = min(up_tx, down_rx);
+
+	/* Take into account all the USB4 links the tunnel traverses */
+	down_tx = min(down_tx, tb_usb3_gt_link_rate(tunnel->max_down));
+	up_tx = min(up_tx, tb_usb3_gt_link_rate(tunnel->max_up));
+
+	tb_tunnel_dbg(tunnel, "active link rates %d/%d Mb/s\n",
+		      tb_usb3_gt_bandwidth(up_tx),
+		      tb_usb3_gt_bandwidth(down_tx));
+
+	ret = usb4_usb3_gt_port_set_link_rate(down, down_index, down_tx, up_tx);
+	if (ret)
+		return ret;
+
+	return usb4_usb3_gt_port_set_link_rate(up, up_index, up_tx, down_tx);
+}
+
+static int tb_usb3_gt_init_aggregation(struct tb_tunnel *tunnel)
+{
+	const struct tb_path *path = tunnel->paths[TB_USB3_GT_PATH_DOWN];
+	unsigned int down_index = tunnel->gt_down_index;
+	unsigned int up_index = tunnel->gt_up_index;
+	struct tb_port *down = tunnel->src_port;
+	struct tb_port *up = tunnel->dst_port;
+	bool aggregate;
+	int ret;
+
+	/*
+	 * Each hop of the path goes through one router and the first
+	 * and the last one of them are the two routers themselves.
+	 */
+	aggregate = path->path_length - 2 < TB_USB3_GT_MAX_LCAE_HUBS;
+	tb_tunnel_dbg(tunnel, "link commands aggregation %s\n",
+		      str_enabled_disabled(aggregate));
+
+	ret = usb4_usb3_gt_port_set_aggregation(down, down_index, aggregate);
+	if (ret)
+		return ret;
+
+	return usb4_usb3_gt_port_set_aggregation(up, up_index, aggregate);
+}
+
+static int tb_usb3_gt_activate(struct tb_tunnel *tunnel, bool activate)
+{
+	int ret;
+
+	if (!activate) {
+		ret = usb4_usb3_gt_port_enable(tunnel->dst_port,
+					       tunnel->gt_up_index, false);
+		if (ret && ret != -ENODEV)
+			return ret;
+		return usb4_usb3_gt_port_enable(tunnel->src_port,
+						tunnel->gt_down_index, false);
+	}
+
+	ret = tb_usb3_gt_init_link_rates(tunnel);
+	if (ret)
+		return ret;
+
+	ret = tb_usb3_gt_init_aggregation(tunnel);
+	if (ret)
+		return ret;
+
+	ret = usb4_usb3_gt_port_enable(tunnel->src_port, tunnel->gt_down_index,
+				       true);
+	if (ret)
+		return ret;
+
+	return usb4_usb3_gt_port_enable(tunnel->dst_port, tunnel->gt_up_index,
+					true);
+}
+
+static int tb_usb3_gt_consumed_bandwidth(struct tb_tunnel *tunnel,
+					 int *consumed_up, int *consumed_down)
+{
+	*consumed_up = USB4_V2_USB3_GT_MIN_BANDWIDTH;
+	*consumed_down = USB4_V2_USB3_GT_MIN_BANDWIDTH;
+	return 0;
+}
+
+static int tb_usb3_gt_init_path(struct tb_path *path)
+{
+	struct tb_path_hop *hop;
+	int i;
+
+	path->priority = TB_USB3_GT_PRIORITY;
+	path->weight = TB_USB3_GT_WEIGHT;
+	path->drop_packages = 0;
+
+	tb_path_for_each_hop(path, hop, i) {
+		unsigned int flags = TB_HOP_IFC;
+		int ret;
+
+		if (i < path->path_length - 1)
+			flags |= TB_HOP_EFC;
+
+		ret = tb_hop_alloc_credits(hop, TB_CREDITS_USB3_GT, flags);
+		if (ret)
+			return ret;
+		tb_init_pm_support(hop);
+	}
+
+	return 0;
+}
+
+/**
+ * tb_tunnel_discover_usb3_gt() - Discover an existing USB3 Gen T tunnel
+ * @tb: Pointer to the domain structure
+ * @down: USB3 Gen T downstream adapter
+ * @down_index: Gen T port index within @down
+ *
+ * If the Gen T Port @down_index of @down is active, follows the tunnel
+ * to the USB3 Gen T upstream adapter and back.
+ *
+ * Return: Pointer to &struct tb_tunnel or %NULL if there was no tunnel.
+ */
+struct tb_tunnel *
+tb_tunnel_discover_usb3_gt(struct tb *tb, struct tb_port *down,
+			   unsigned int down_index)
+{
+	int ret, nports, up_index;
+	struct tb_tunnel *tunnel;
+	struct tb_path *path;
+	unsigned int tx, rx;
+
+	if (usb4_usb3_gt_port_is_enabled(down, down_index) != 1)
+		return NULL;
+
+	tunnel = tb_tunnel_alloc(tb, 2, TB_TUNNEL_USB3_GT);
+	if (!tunnel)
+		return NULL;
+
+	tunnel->activate = tb_usb3_gt_activate;
+	tunnel->consumed_bandwidth = tb_usb3_gt_consumed_bandwidth;
+	tunnel->src_port = down;
+	tunnel->gt_down_index = down_index;
+
+	path = tb_path_discover(down, TB_USB3_GT_HOPID + down_index, NULL, -1,
+				&tunnel->dst_port, "USB3 Gen T Down");
+	if (!path) {
+		usb4_usb3_gt_port_enable(down, down_index, false);
+		goto err_free;
+	}
+	tunnel->paths[TB_USB3_GT_PATH_DOWN] = path;
+	if (tb_usb3_gt_init_path(path))
+		goto err_free;
+
+	if (!tb_port_is_usb3_gt_up(tunnel->dst_port)) {
+		tb_port_warn(tunnel->dst_port,
+			     "path does not end on an USB3 Gen T adapter, cleaning up\n");
+		goto err_deactivate;
+	}
+
+	/*
+	 * The Gen T Port Index of the upstream adapter does not need to
+	 * match the downstream one so take it from the HopID the path
+	 * we just discovered ends up in.
+	 */
+	nports = usb4_usb3_gt_port_count(tunnel->dst_port);
+	if (nports < 0)
+		goto err_deactivate;
+
+	up_index = path->hops[path->path_length - 1].next_hop_index -
+		   TB_USB3_GT_HOPID;
+	if (up_index < 0 || up_index >= nports) {
+		tb_tunnel_warn(tunnel,
+			       "path does not end on a USB3 Gen T port, cleaning up\n");
+		goto err_deactivate;
+	}
+	tunnel->gt_up_index = up_index;
+
+	path = tb_path_discover(tunnel->dst_port, -1, down,
+				TB_USB3_GT_HOPID + down_index, NULL,
+				"USB3 Gen T Up");
+	if (!path)
+		goto err_deactivate;
+	tunnel->paths[TB_USB3_GT_PATH_UP] = path;
+	if (tb_usb3_gt_init_path(path))
+		goto err_deactivate;
+
+	/* Validate that the tunnel is complete */
+	if (usb4_usb3_gt_port_is_enabled(tunnel->dst_port, up_index) != 1) {
+		tb_tunnel_warn(tunnel,
+			       "tunnel is not fully activated, cleaning up\n");
+		goto err_deactivate;
+	}
+
+	/* Read back the programmed link rates */
+	ret = usb4_usb3_gt_port_link_rate(down, down_index, &tx, &rx);
+	if (ret)
+		goto err_deactivate;
+
+	tunnel->max_down = tb_usb3_gt_bandwidth(tx);
+	tunnel->max_up = tb_usb3_gt_bandwidth(rx);
+
+	tb_tunnel_dbg(tunnel, "discovered\n");
+	return tunnel;
+
+err_deactivate:
+	tb_tunnel_deactivate(tunnel);
+err_free:
+	tb_tunnel_put(tunnel);
+
+	return NULL;
+}
+
+/**
+ * tb_tunnel_alloc_usb3_gt() - allocate a USB3 Gen T tunnel
+ * @tb: Pointer to the domain structure
+ * @up: USB3 Gen T upstream adapter
+ * @up_index: Gen T port index within @up
+ * @down: USB3 Gen T downstream adapter
+ * @down_index: Gen T port index within @down
+ * @max_up: Maximum available upstream bandwidth for the USB3 Gen T tunnel.
+ *	    %0 if no available bandwidth.
+ * @max_down: Maximum available downstream bandwidth for the USB3 Gen T
+ *	      tunnel. %0 if no available bandwidth.
+ *
+ * Allocate an USB3 Gen T tunnel between the Gen T ports @up_index and
+ * @down_index. The adapters must be of type @TB_TYPE_USB3_GT_UP and
+ * @TB_TYPE_USB3_GT_DOWN. The active link rates of the two adapters are
+ * capped to @max_up and @max_down when the tunnel is activated so these
+ * need to reflect the bandwidth of the USB4 links the tunnel traverses.
+ *
+ * Return: Pointer to @struct tb_tunnel or %NULL in case of failure.
+ */
+struct tb_tunnel *
+tb_tunnel_alloc_usb3_gt(struct tb *tb, struct tb_port *up,
+			unsigned int up_index, struct tb_port *down,
+			unsigned int down_index, int max_up, int max_down)
+{
+	struct tb_tunnel *tunnel;
+	struct tb_path *path;
+
+	tunnel = tb_tunnel_alloc(tb, 2, TB_TUNNEL_USB3_GT);
+	if (!tunnel)
+		return NULL;
+
+	tunnel->activate = tb_usb3_gt_activate;
+	tunnel->src_port = down;
+	tunnel->dst_port = up;
+	tunnel->max_up = max_up;
+	tunnel->max_down = max_down;
+	tunnel->gt_down_index = down_index;
+	tunnel->gt_up_index = up_index;
+	tunnel->consumed_bandwidth = tb_usb3_gt_consumed_bandwidth;
+
+	path = tb_path_alloc(tb, down, TB_USB3_GT_HOPID + down_index, up,
+			     TB_USB3_GT_HOPID + up_index, 0, "USB3 Gen T Down");
+	if (!path)
+		goto err_free;
+	tunnel->paths[TB_USB3_GT_PATH_DOWN] = path;
+	if (tb_usb3_gt_init_path(path))
+		goto err_free;
+
+	path = tb_path_alloc(tb, up, TB_USB3_GT_HOPID + up_index, down,
+			     TB_USB3_GT_HOPID + down_index, 0,
+			     "USB3 Gen T Up");
+	if (!path)
+		goto err_free;
+	tunnel->paths[TB_USB3_GT_PATH_UP] = path;
+	if (tb_usb3_gt_init_path(path))
+		goto err_free;
 
 	return tunnel;
 

@@ -160,6 +160,7 @@ struct tb_switch_tmu {
  * @min_dp_main_credits: Router preferred minimum number of buffers for DP MAIN
  * @max_pcie_credits: Router preferred number of buffers for PCIe
  * @max_dma_credits: Router preferred number of buffers for DMA/P2P
+ * @max_usb3_gt_credits: Router preferred number of buffers for USB3 Gen T
  * @clx: CLx states on the upstream link of the router
  * @drom_blob: DROM debugfs blob wrapper
  *
@@ -213,6 +214,7 @@ struct tb_switch {
 	unsigned int min_dp_main_credits;
 	unsigned int max_pcie_credits;
 	unsigned int max_dma_credits;
+	unsigned int max_usb3_gt_credits;
 	unsigned int clx;
 #ifdef CONFIG_DEBUG_FS
 	struct debugfs_blob_wrapper drom_blob;
@@ -250,6 +252,7 @@ struct tb_bandwidth_group {
  * @USB4_CREDIT_POOL_DP: Credits reserved for DP tunneling
  * @USB4_CREDIT_POOL_PCI: Credits reserved for PCIe tunneling
  * @USB4_CREDIT_POOL_USB3_GX: Credits reserved for USB3 Gen X tunneling
+ * @USB4_CREDIT_POOL_USB3_GT: Credits reserved for USB3 Gen T tunneling
  * @USB4_CREDIT_POOL_DMA: Credits reserved for DMA tunnels
  * @USB4_CREDIT_NUM_POOLS: Number of credit pools
  *
@@ -280,6 +283,10 @@ struct tb_bandwidth_group {
  *     +------------+
  *     | USB3 Gen X | Same as %USB4_CREDIT_POOL_PCI but for USB3 Gen X.
  *     +------------+
+ *     | USB3 Gen T | Same as %USB4_CREDIT_POOL_PCI but for USB3 Gen T.
+ *     |            | Several Gen T tunnels can go through a lane adapter
+ *     |            | so this is kept reserved all the time.
+ *     +------------+
  *     |    DMA     | Minimum for DMA tunnels. Taken from
  *     |            | %USB4_CREDIT_POOL_COMMON first, but this reserve
  *     |            | is kept all the time.
@@ -298,6 +305,7 @@ enum usb4_credit_pool_type {
 	USB4_CREDIT_POOL_DP,
 	USB4_CREDIT_POOL_PCI,
 	USB4_CREDIT_POOL_USB3_GX,
+	USB4_CREDIT_POOL_USB3_GT,
 	USB4_CREDIT_POOL_DMA,
 	USB4_CREDIT_NUM_POOLS,
 };
@@ -344,6 +352,7 @@ usb4_credit_pool_name(const struct usb4_credit_pool *pool)
  * @TB_CREDITS_DP_AUX: DP AUX credits (control)
  * @TB_CREDITS_PCI: Credits for PCIe path
  * @TB_CREDITS_USB3_GX: Credits for USB3 Gen X path
+ * @TB_CREDITS_USB3_GT: Credits for USB3 Gen T path
  * @TB_CREDITS_DMA: Credits for host-to-host path
  */
 enum tb_credit_type {
@@ -351,6 +360,7 @@ enum tb_credit_type {
 	TB_CREDITS_DP_AUX,
 	TB_CREDITS_PCI,
 	TB_CREDITS_USB3_GX,
+	TB_CREDITS_USB3_GT,
 	TB_CREDITS_DMA,
 };
 
@@ -792,6 +802,16 @@ static inline bool tb_port_is_usb3_gx_down(const struct tb_port *port)
 static inline bool tb_port_is_usb3_gx_up(const struct tb_port *port)
 {
 	return port && port->config.type == TB_TYPE_USB3_GX_UP;
+}
+
+static inline bool tb_port_is_usb3_gt_down(const struct tb_port *port)
+{
+	return port && port->config.type == TB_TYPE_USB3_GT_DOWN;
+}
+
+static inline bool tb_port_is_usb3_gt_up(const struct tb_port *port)
+{
+	return port && port->config.type == TB_TYPE_USB3_GT_UP;
 }
 
 static inline int tb_sw_read(struct tb_switch *sw, void *buffer,
@@ -1507,6 +1527,9 @@ struct tb_port *usb4_switch_map_pcie_down(struct tb_switch *sw,
 					  const struct tb_port *port);
 struct tb_port *usb4_switch_map_usb3_gx_down(struct tb_switch *sw,
 					     const struct tb_port *port);
+int usb4_switch_usb3_gt_full(struct tb_switch *sw);
+struct tb_port *usb4_switch_map_usb3_gt_down(struct tb_switch *sw,
+					     const struct tb_port *port);
 int usb4_switch_add_ports(struct tb_switch *sw);
 void usb4_switch_remove_ports(struct tb_switch *sw);
 
@@ -1637,6 +1660,23 @@ int usb4_usb3_gx_port_allocate_bandwidth(struct tb_port *port,
 					 int *upstream_bw, int *downstream_bw);
 int usb4_usb3_gx_port_release_bandwidth(struct tb_port *port,
 					int *upstream_bw, int *downstream_bw);
+
+int usb4_usb3_gt_port_count(struct tb_port *port);
+int usb4_usb3_gt_port_is_gx_coupled(struct tb_port *port);
+int usb4_usb3_gt_port_ids(struct tb_port *port, unsigned int index,
+			  unsigned int *hc_index, unsigned int *number);
+int usb4_usb3_gt_port_max_link_rate(struct tb_port *port, unsigned int index,
+				    unsigned int *tx, unsigned int *rx);
+int usb4_usb3_gt_port_set_link_rate(struct tb_port *port, unsigned int index,
+				    unsigned int tx, unsigned int rx);
+int usb4_usb3_gt_port_link_rate(struct tb_port *port, unsigned int index,
+				unsigned int *tx, unsigned int *rx);
+int usb4_usb3_gt_port_set_aggregation(struct tb_port *port, unsigned int index,
+				      bool aggregate);
+int usb4_usb3_gt_port_not_available(struct tb_port *port, unsigned int index);
+int usb4_usb3_gt_port_enable(struct tb_port *port, unsigned int index,
+			     bool enable);
+int usb4_usb3_gt_port_is_enabled(struct tb_port *port, unsigned int index);
 
 int usb4_dp_port_set_cm_id(struct tb_port *port, int cm_id);
 bool usb4_dp_port_bandwidth_mode_supported(struct tb_port *port);

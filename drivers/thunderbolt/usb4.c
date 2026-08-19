@@ -42,6 +42,7 @@ enum usb4_ba_index {
 	USB4_BA_MIN_DP_MAIN = 0x3,
 	USB4_BA_MAX_PCIE = 0x4,
 	USB4_BA_MAX_HI = 0x5,
+	USB4_BA_MAX_USB3_GT = 0x6,
 };
 
 #define USB4_BA_VALUE_MASK		GENMASK(31, 16)
@@ -272,6 +273,18 @@ int usb4_switch_setup(struct tb_switch *sw)
 	if (tb_acpi_may_tunnel_usb3() && sw->link_usb4 &&
 	    tb_switch_find_port(parent, TB_TYPE_USB3_GX_DOWN)) {
 		val |= ROUTER_CS_5_UTO;
+		xhci = false;
+	}
+
+	/*
+	 * USB3 Gen T tunneling is point-to-point between the host router
+	 * and this router so the downstream adapter is always looked up
+	 * from the host router.
+	 */
+	if (tb_acpi_may_tunnel_usb3() && sw->link_usb4 &&
+	    usb4_switch_version(sw) >= 2 &&
+	    tb_switch_find_port(sw->tb->root_switch, TB_TYPE_USB3_GT_DOWN)) {
+		val |= ROUTER_CS_5_HSGT;
 		xhci = false;
 	}
 
@@ -758,7 +771,7 @@ int usb4_switch_nvm_authenticate_status(struct tb_switch *sw, u32 *status)
 int usb4_switch_credits_init(struct tb_switch *sw)
 {
 	int max_usb3_gx, min_dp_aux, min_dp_main, max_pcie, max_dma;
-	int ret, length, i, nports;
+	int ret, length, i, nports, max_usb3_gt;
 	const struct tb_port *port;
 	u32 data[USB4_DATA_DWORDS];
 	u32 metadata = 0;
@@ -781,6 +794,7 @@ int usb4_switch_credits_init(struct tb_switch *sw)
 	min_dp_main = -1;
 	max_pcie = -1;
 	max_dma = -1;
+	max_usb3_gt = -1;
 
 	tb_sw_dbg(sw, "credit allocation parameters:\n");
 
@@ -810,6 +824,10 @@ int usb4_switch_credits_init(struct tb_switch *sw)
 		case USB4_BA_MAX_HI:
 			tb_sw_dbg(sw, " DMA: %u\n", value);
 			max_dma = value;
+			break;
+		case USB4_BA_MAX_USB3_GT:
+			tb_sw_dbg(sw, " USB3 Gen T: %u\n", value);
+			max_usb3_gt = value;
 			break;
 		default:
 			tb_sw_dbg(sw, " unknown credit allocation index %#x, skipping\n",
@@ -862,6 +880,11 @@ int usb4_switch_credits_init(struct tb_switch *sw)
 			tb_sw_warn(sw, "missing baMaxPCIe");
 			goto err_invalid;
 		}
+		if ((tb_port_is_usb3_gt_down(port) || tb_port_is_usb3_gt_up(port)) &&
+		    max_usb3_gt < 0) {
+			tb_sw_warn(sw, "missing baMaxUSB3GenT");
+			goto err_invalid;
+		}
 	}
 
 	/*
@@ -879,6 +902,8 @@ int usb4_switch_credits_init(struct tb_switch *sw)
 		sw->max_pcie_credits = max_pcie;
 	if (max_dma > 0)
 		sw->max_dma_credits = max_dma;
+	if (max_usb3_gt > 0)
+		sw->max_usb3_gt_credits = max_usb3_gt;
 
 	return 0;
 
@@ -1055,6 +1080,62 @@ usb4_switch_map_usb3_gx_down(struct tb_switch *sw, const struct tb_port *port)
 	/* Find USB3 Gen X down port matching usb4_port */
 	tb_switch_for_each_port(sw, p) {
 		if (!tb_port_is_usb3_gx_down(p))
+			continue;
+
+		if (usb_idx == usb4_idx)
+			return p;
+
+		usb_idx++;
+	}
+
+	return NULL;
+}
+
+/**
+ * usb4_switch_usb3_gt_full() - Is Gen T full connectivity supported
+ * @sw: USB4 router
+ *
+ * With full connectivity any of the downstream USB3 Gen T adapters of @sw
+ * can be mapped to any of its USB4 ports. Otherwise the mapping is 1:1
+ * like it is with USB3 Gen X.
+ *
+ * Return: %1 if full connectivity is supported, %0 if not and negative
+ * errno in case of an error.
+ */
+int usb4_switch_usb3_gt_full(struct tb_switch *sw)
+{
+	u32 val;
+	int ret;
+
+	ret = tb_sw_read(sw, &val, TB_CFG_SWITCH, ROUTER_CS_6, 1);
+	if (ret)
+		return ret;
+
+	return !!(val & ROUTER_CS_6_GTFC);
+}
+
+/**
+ * usb4_switch_map_usb3_gt_down() - Map USB4 port to a USB3 Gen T adapter
+ * @sw: USB4 router
+ * @port: USB4 port
+ *
+ * Without USB3 Gen T full connectivity, USB4 ports and downstream USB3 Gen
+ * T adapters are paired in the order of increasing adapter numbers. This
+ * function returns the downstream USB3 Gen T adapter paired with @port or
+ * %NULL if no such mapping was possible.
+ *
+ * Return: Pointer to &struct tb_port or %NULL if not found.
+ */
+struct tb_port *
+usb4_switch_map_usb3_gt_down(struct tb_switch *sw, const struct tb_port *port)
+{
+	int usb4_idx = usb4_port_index(sw, port);
+	struct tb_port *p;
+	int usb_idx = 0;
+
+	/* Find USB3 Gen T down port matching usb4_port */
+	tb_switch_for_each_port(sw, p) {
+		if (!tb_port_is_usb3_gt_down(p))
 			continue;
 
 		if (usb_idx == usb4_idx)
@@ -2529,6 +2610,308 @@ int usb4_usb3_gx_port_release_bandwidth(struct tb_port *port, int *upstream_bw,
 err_request:
 	usb4_usb3_gx_port_clear_cm_request(port);
 	return ret;
+}
+
+static inline int
+usb4_usb3_gt_read(struct tb_port *port, unsigned int offset, u32 *val)
+{
+	if (!tb_port_is_usb3_gt_down(port) && !tb_port_is_usb3_gt_up(port))
+		return -EINVAL;
+
+	return tb_port_read(port, val, TB_CFG_PORT, port->cap_adap + offset, 1);
+}
+
+static inline int
+usb4_usb3_gt_write(struct tb_port *port, unsigned int offset, u32 val)
+{
+	if (!tb_port_is_usb3_gt_down(port) && !tb_port_is_usb3_gt_up(port))
+		return -EINVAL;
+
+	return tb_port_write(port, &val, TB_CFG_PORT,
+			     port->cap_adap + offset, 1);
+}
+
+static inline int
+usb4_usb3_gt_port_read(struct tb_port *port, unsigned int index,
+		       unsigned int offset, u32 *val)
+{
+	return usb4_usb3_gt_read(port, offset + index * ADP_USB3_GT_PORT_CS_SIZE,
+				 val);
+}
+
+static inline int
+usb4_usb3_gt_port_write(struct tb_port *port, unsigned int index,
+			unsigned int offset, u32 val)
+{
+	return usb4_usb3_gt_write(port, offset + index *
+				  ADP_USB3_GT_PORT_CS_SIZE, val);
+}
+
+/**
+ * usb4_usb3_gt_port_count() - Number of USB3 Gen T ports of an adapter
+ * @port: USB3 Gen T adapter
+ *
+ * A USB3 Gen T adapter interfaces one or more USB3 Gen T ports and each of
+ * them needs a tunnel of its own.
+ *
+ * Return: Number of USB3 Gen T ports, negative errno in case of an error.
+ */
+int usb4_usb3_gt_port_count(struct tb_port *port)
+{
+	u32 val;
+	int ret;
+
+	ret = usb4_usb3_gt_read(port, ADP_USB3_GT_CS_0, &val);
+	if (ret)
+		return ret;
+
+	return FIELD_GET(ADP_USB3_GT_CS_0_GTPC_MASK, val);
+}
+
+/**
+ * usb4_usb3_gt_port_is_gx_coupled() - Is USB3 Gen X adapter coupled
+ * @port: Upstream USB3 Gen T adapter
+ *
+ * Tells whether the USB3 Gen X adapter of the router is coupled with the
+ * upstream USB3 Gen T adapter @port. If it is, the two cannot be enabled
+ * at the same time.
+ *
+ * Return: %1 if the USB3 Gen X adapter is coupled, %0 if not and
+ * negative errno in case of an error.
+ */
+int usb4_usb3_gt_port_is_gx_coupled(struct tb_port *port)
+{
+	u32 val;
+	int ret;
+
+	ret = usb4_usb3_gt_read(port, ADP_USB3_GT_CS_0, &val);
+	if (ret)
+		return ret;
+
+	return !!(val & ADP_USB3_GT_CS_0_XAC);
+}
+
+/**
+ * usb4_usb3_gt_port_ids() - Read identity of a USB3 Gen T port
+ * @port: Downstream USB3 Gen T adapter
+ * @index: USB3 Gen T port Index within @port
+ * @hc_index: USB3 host controller index is returned here
+ * @number: USB3 Gen T port Number is returned here
+ *
+ * A USB3 Gen T port is uniquely identified by the pair of @hc_index and
+ * @number.
+ *
+ * Return: %0 on success, negative errno otherwise.
+ */
+int usb4_usb3_gt_port_ids(struct tb_port *port, unsigned int index,
+			  unsigned int *hc_index, unsigned int *number)
+{
+	u32 val;
+	int ret;
+
+	if (!tb_port_is_usb3_gt_down(port))
+		return -EINVAL;
+
+	ret = usb4_usb3_gt_port_read(port, index, ADP_USB3_GT_PORT_CS_0, &val);
+	if (ret)
+		return ret;
+
+	*hc_index = FIELD_GET(ADP_USB3_GT_PORT_CS_0_HCI_MASK, val);
+	*number = FIELD_GET(ADP_USB3_GT_PORT_CS_0_GTPN_MASK, val);
+	return 0;
+}
+
+/**
+ * usb4_usb3_gt_port_max_link_rate() - Maximum supported Gen T link rate
+ * @port: USB3 Gen T adapter
+ * @index: USB3 Gen T Port Index within @port
+ * @tx: Maximum transmit link rate is filled here
+ *	(encoded as %USB3_GT_LINK_RATE_*)
+ * @rx: Maximum receive link rate is filled here
+ *	(encoded as %USB3_GT_LINK_RATE_*)
+ *
+ * The two share the encoding of the active link rates except that the
+ * %USB3_GT_LINK_RATE_10G and %USB3_GT_LINK_RATE_20G values cannot appear
+ * here, which makes the two directly comparable.
+ *
+ * Return: %0 in case of success, negative errno in case of an error.
+ */
+int usb4_usb3_gt_port_max_link_rate(struct tb_port *port, unsigned int index,
+				    unsigned int *tx, unsigned int *rx)
+{
+	u32 val;
+	int ret;
+
+	ret = usb4_usb3_gt_port_read(port, index, ADP_USB3_GT_PORT_CS_0, &val);
+	if (ret)
+		return ret;
+
+	*tx = FIELD_GET(ADP_USB3_GT_PORT_CS_0_MTSLR_MASK, val);
+	*rx = FIELD_GET(ADP_USB3_GT_PORT_CS_0_MRSLR_MASK, val);
+	return 0;
+}
+
+/**
+ * usb4_usb3_gt_port_set_link_rate() - Set active Gen T link rate
+ * @port: USB3 Gen T adapter
+ * @index: USB3 Gen T port index within @port
+ * @tx: Transmit link rate encoded as %USB3_GT_LINK_RATE_*
+ * @rx: Receive link rate encoded as %USB3_GT_LINK_RATE_*
+ *
+ * Return: %0 on success, negative errno otherwise.
+ */
+int usb4_usb3_gt_port_set_link_rate(struct tb_port *port, unsigned int index,
+				    unsigned int tx, unsigned int rx)
+{
+	u32 val;
+	int ret;
+
+	ret = usb4_usb3_gt_port_read(port, index, ADP_USB3_GT_PORT_CS_1, &val);
+	if (ret)
+		return ret;
+
+	val &= ~(ADP_USB3_GT_PORT_CS_1_ATLR_MASK |
+		 ADP_USB3_GT_PORT_CS_1_ARLR_MASK);
+	val |= FIELD_PREP(ADP_USB3_GT_PORT_CS_1_ATLR_MASK, tx);
+	val |= FIELD_PREP(ADP_USB3_GT_PORT_CS_1_ARLR_MASK, rx);
+
+	return usb4_usb3_gt_port_write(port, index, ADP_USB3_GT_PORT_CS_1, val);
+}
+
+/**
+ * usb4_usb3_gt_port_link_rate() - Read active Gen T link rates
+ * @port: USB3 Gen T adapter
+ * @index: USB3 Gen T port index within @port
+ * @tx: Active transmit link rate is returned here
+ *	(encoded as %USB3_GT_LINK_RATE_*)
+ * @rx: Active receive link rate is returned here
+ *	(encoded as %USB3_GT_LINK_RATE_*)
+ *
+ * Return: %0 on success, negative errno otherwise.
+ */
+int usb4_usb3_gt_port_link_rate(struct tb_port *port, unsigned int index,
+				unsigned int *tx, unsigned int *rx)
+{
+	u32 val;
+	int ret;
+
+	ret = usb4_usb3_gt_port_read(port, index, ADP_USB3_GT_PORT_CS_1, &val);
+	if (ret)
+		return ret;
+
+	*tx = FIELD_GET(ADP_USB3_GT_PORT_CS_1_ATLR_MASK, val);
+	*rx = FIELD_GET(ADP_USB3_GT_PORT_CS_1_ARLR_MASK, val);
+	return 0;
+}
+
+/**
+ * usb4_usb3_gt_port_set_aggregation() - Aggregate link commands
+ * @port: USB3 Gen T adapter
+ * @index: USB3 Gen T port index within @port
+ * @aggregate: Enable link commands aggregation
+ *
+ * Enables or disables the link commands aggregation feature of the USB3
+ * Gen T port @index. Both ends of a path must be programmed with the same
+ * value and this must be done before the path is enabled.
+ *
+ * Return: %0 on success, negative errno otherwise.
+ */
+int usb4_usb3_gt_port_set_aggregation(struct tb_port *port, unsigned int index,
+				      bool aggregate)
+{
+	u32 val;
+	int ret;
+
+	ret = usb4_usb3_gt_port_read(port, index, ADP_USB3_GT_PORT_CS_1, &val);
+	if (ret)
+		return ret;
+
+	if (aggregate)
+		val |= ADP_USB3_GT_PORT_CS_1_LCAE;
+	else
+		val &= ~ADP_USB3_GT_PORT_CS_1_LCAE;
+
+	return usb4_usb3_gt_port_write(port, index, ADP_USB3_GT_PORT_CS_1, val);
+}
+
+/**
+ * usb4_usb3_gt_port_not_available() - Mark USB3 Gen T port unavailable
+ * @port: Upstream USB3 Gen T adapter
+ * @index: USB3 Gen T port index within @port
+ *
+ * Lets the device router know that no USB3 Gen T port could be
+ * allocated for the USB3 Gen T port @index of its upstream adapter.
+ *
+ * Return: %0 on success, negative errno otherwise.
+ */
+int usb4_usb3_gt_port_not_available(struct tb_port *port, unsigned int index)
+{
+	u32 val;
+	int ret;
+
+	if (!tb_port_is_usb3_gt_up(port))
+		return -EINVAL;
+
+	ret = usb4_usb3_gt_port_read(port, index, ADP_USB3_GT_PORT_CS_1, &val);
+	if (ret)
+		return ret;
+
+	val |= ADP_USB3_GT_PORT_CS_1_PNA;
+
+	return usb4_usb3_gt_port_write(port, index, ADP_USB3_GT_PORT_CS_1, val);
+}
+
+/**
+ * usb4_usb3_gt_port_enable() - Enable or disable a USB3 Gen T path
+ * @port: USB3 Gen T adapter
+ * @index: USB3 Gen T port index within @port
+ * @enable: Enable or disable the path
+ *
+ * Return: %0 on success, negative errno otherwise.
+ */
+int usb4_usb3_gt_port_enable(struct tb_port *port, unsigned int index,
+			     bool enable)
+{
+	u32 val;
+	int ret;
+
+	ret = usb4_usb3_gt_port_read(port, index, ADP_USB3_GT_PORT_CS_1, &val);
+	if (ret)
+		return ret;
+
+	val |= ADP_USB3_GT_PORT_CS_1_V;
+	if (enable)
+		val |= ADP_USB3_GT_PORT_CS_1_PE;
+	else
+		val &= ~ADP_USB3_GT_PORT_CS_1_PE;
+
+	return usb4_usb3_gt_port_write(port, index, ADP_USB3_GT_PORT_CS_1, val);
+}
+
+/**
+ * usb4_usb3_gt_port_is_enabled() - Is a USB3 Gen T path enabled
+ * @port: USB3 Gen T adapter
+ * @index: USB3 Gen T port index within @port
+ *
+ * Return: %1 if the path of the USB3 Gen T port is enabled, %0 if not
+ * and negative errno in case of error.
+ */
+int usb4_usb3_gt_port_is_enabled(struct tb_port *port, unsigned int index)
+{
+	u32 val;
+	int ret;
+
+	ret = usb4_usb3_gt_port_read(port, index, ADP_USB3_GT_PORT_CS_1, &val);
+	if (ret)
+		return ret;
+
+	/*
+	 * The path is only established if both bits are set. Notably a
+	 * torn down path keeps the Valid bit set with the path enable
+	 * bit cleared.
+	 */
+	val &= ADP_USB3_GT_PORT_CS_1_V | ADP_USB3_GT_PORT_CS_1_PE;
+	return val == (ADP_USB3_GT_PORT_CS_1_V | ADP_USB3_GT_PORT_CS_1_PE);
 }
 
 static bool is_usb4_dpin(const struct tb_port *port)

@@ -87,6 +87,31 @@ struct tb_hotplug_event {
 	int retry;
 };
 
+/**
+ * struct tb_usb3_gt_port - Allocated USB3 Gen T port
+ * @list: Links the allocated Gen T ports together
+ * @port: Downstream USB3 Gen T adapter using the Gen T port
+ * @index: Gen T port index within @port
+ * @hc_index: USB3 host controller index of the Gen T port
+ * @number: Gen T port Number assigned by the USB3 host controller
+ *
+ * The same Gen T port can be mapped to several Gen T adapters, so the
+ * (@hc_index, @number) pair is what identifies it and is used to tell
+ * whether it is already taken, while the (@port, @index) pair tells which
+ * adapter took it and is used to release it again.
+ */
+struct tb_usb3_gt_port {
+	struct list_head list;
+	const struct tb_port *port;
+	unsigned int index;
+	unsigned int hc_index;
+	unsigned int number;
+};
+
+/* Global list of all Gen T ports */
+static LIST_HEAD(usb3_gt_ports);
+static DEFINE_MUTEX(usb3_gt_ports_lock);
+
 static void __tb_disconnect_dma_paths(struct tb *tb, struct tb_port *port_a,
 				      int a_in_hopid, int a_out_hopid,
 				      struct tb_port *port_b, int b_in_hopid,
@@ -408,6 +433,34 @@ static int tb_enable_tmu(struct tb_switch *sw)
 	return tb_switch_tmu_enable(sw);
 }
 
+static void
+tb_switch_discover_usb3_gt_tunnels(struct tb_port *down, struct list_head *list)
+{
+	struct tb_switch *sw = down->sw;
+	struct tb *tb = sw->tb;
+	int nports, i;
+
+	if (tb_route(sw))
+		return;
+
+	/*
+	 * Each Gen T port of a downstream USB3 Gen T adapter has a
+	 * tunnel of its own so unlike with the other tunnel types there
+	 * can be more than one to discover per adapter.
+	 */
+	nports = usb4_usb3_gt_port_count(down);
+	if (nports < 0)
+		return;
+
+	for (i = 0; i < nports; i++) {
+		struct tb_tunnel *tunnel;
+
+		tunnel = tb_tunnel_discover_usb3_gt(tb, down, i);
+		if (tunnel)
+			list_add_tail(&tunnel->list, list);
+	}
+}
+
 static void tb_switch_discover_tunnels(struct tb_switch *sw,
 				       struct list_head *list)
 {
@@ -430,6 +483,10 @@ static void tb_switch_discover_tunnels(struct tb_switch *sw,
 
 		case TB_TYPE_USB3_GX_DOWN:
 			tunnel = tb_tunnel_discover_usb3_gx(tb, port);
+			break;
+
+		case TB_TYPE_USB3_GT_DOWN:
+			tb_switch_discover_usb3_gt_tunnels(port, list);
 			break;
 
 		default:
@@ -584,19 +641,53 @@ static int tb_consumed_usb3_pcie_bandwidth(struct tb *tb,
 					   int *consumed_down)
 {
 	int pci_consumed_up, pci_consumed_down;
+	struct tb_cm *tcm = tb_priv(tb);
 	struct tb_tunnel *tunnel;
 
 	*consumed_up = *consumed_down = 0;
 
+	/*
+	 * Each Gen T tunnel occupies its own bandwidth so account all
+	 * that cross the same USB4 links here.
+	 */
+	list_for_each_entry(tunnel, &tcm->tunnel_list, list) {
+		int gt_consumed_up, gt_consumed_down;
+		int ret;
+
+		if (tb_tunnel_is_invalid(tunnel))
+			continue;
+
+		if (!tb_tunnel_is_usb3_gt(tunnel))
+			continue;
+
+		if (!tb_tunnel_port_on_path(tunnel, port))
+			continue;
+
+		gt_consumed_up = 0;
+		gt_consumed_down = 0;
+
+		ret = tb_tunnel_consumed_bandwidth(tunnel, &gt_consumed_up,
+						   &gt_consumed_down);
+		if (ret)
+			return ret;
+
+		*consumed_up += gt_consumed_up;
+		*consumed_down += gt_consumed_down;
+	}
+
 	tunnel = tb_find_first_usb3_gx_tunnel(tb, src_port, dst_port);
 	if (tunnel && !tb_port_is_usb3_gx_down(src_port) &&
 	    !tb_port_is_usb3_gx_up(dst_port)) {
+		int gx_consumed_up = 0, gx_consumed_down = 0;
 		int ret;
 
-		ret = tb_tunnel_consumed_bandwidth(tunnel, consumed_up,
-						   consumed_down);
+		ret = tb_tunnel_consumed_bandwidth(tunnel, &gx_consumed_up,
+						   &gx_consumed_down);
 		if (ret)
 			return ret;
+
+		*consumed_up += gx_consumed_up;
+		*consumed_down += gx_consumed_down;
 	}
 
 	/*
@@ -930,18 +1021,13 @@ static void tb_reclaim_usb3_bandwidth(struct tb *tb, struct tb_port *src_port,
 	tb_tunnel_reclaim_available_bandwidth(tunnel, &available_up, &available_down);
 }
 
-static int tb_tunnel_usb3(struct tb *tb, struct tb_switch *sw)
+static int tb_tunnel_usb3_gx(struct tb *tb, struct tb_switch *sw)
 {
 	struct tb_switch *parent = tb_switch_parent(sw);
 	int ret, available_up, available_down;
 	struct tb_port *up, *down, *port;
 	struct tb_cm *tcm = tb_priv(tb);
 	struct tb_tunnel *tunnel;
-
-	if (!tb_acpi_may_tunnel_usb3()) {
-		tb_dbg(tb, "USB3 tunneling disabled, not creating tunnel\n");
-		return 0;
-	}
 
 	up = tb_switch_find_port(sw, TB_TYPE_USB3_GX_UP);
 	if (!up)
@@ -1020,6 +1106,349 @@ err_reclaim:
 		tb_reclaim_usb3_bandwidth(tb, down, up);
 
 	return ret;
+}
+
+static bool tb_usb3_gt_port_in_use(unsigned int hc_index, unsigned int number)
+{
+	const struct tb_usb3_gt_port *gt;
+
+	list_for_each_entry(gt, &usb3_gt_ports, list) {
+		if (gt->hc_index == hc_index && gt->number == number)
+			return true;
+	}
+
+	return false;
+}
+
+/* usb4_gt_ports_lock must be held */
+static int __tb_usb3_gt_port_claim(struct tb_port *port, unsigned int index,
+				   unsigned int hc_index, unsigned int number)
+{
+	struct tb_usb3_gt_port *gt;
+
+	if (tb_usb3_gt_port_in_use(hc_index, number))
+		return -EBUSY;
+
+	gt = kzalloc_obj(*gt);
+	if (!gt)
+		return -ENOMEM;
+
+	gt->port = port;
+	gt->index = index;
+	gt->hc_index = hc_index;
+	gt->number = number;
+	list_add_tail(&gt->list, &usb3_gt_ports);
+
+	tb_port_dbg(port, "host %u allocated USB3 Gen T port %u\n", hc_index,
+		    number);
+	return 0;
+}
+
+static int tb_usb3_gt_port_alloc(struct tb_port *port)
+{
+	int nports, i;
+
+	nports = usb4_usb3_gt_port_count(port);
+	if (nports < 0)
+		return nports;
+
+	guard(mutex)(&usb3_gt_ports_lock);
+	for (i = 0; i < nports; i++) {
+		unsigned int hc_index, number;
+		int ret;
+
+		/* Skip the ones already in use by someone else */
+		ret = usb4_usb3_gt_port_is_enabled(port, i);
+		switch (ret) {
+		case 0:
+			break;
+		case 1:
+			continue;
+		default:
+			return ret;
+		}
+
+		ret = usb4_usb3_gt_port_ids(port, i, &hc_index, &number);
+		if (ret)
+			return ret;
+
+		ret = __tb_usb3_gt_port_claim(port, i, hc_index, number);
+		if (ret == -EBUSY)
+			continue;
+		if (ret)
+			return ret;
+
+		return i;
+	}
+
+	return -EBUSY;
+}
+
+static int tb_usb3_gt_port_claim(struct tb_port *port, unsigned int index)
+{
+	unsigned int hc_index, number;
+	int ret;
+
+	ret = usb4_usb3_gt_port_ids(port, index, &hc_index, &number);
+	if (ret)
+		return ret;
+
+	guard(mutex)(&usb3_gt_ports_lock);
+	return __tb_usb3_gt_port_claim(port, index, hc_index, number);
+}
+
+static void tb_usb3_gt_port_free(const struct tb_port *port, unsigned int index)
+{
+	struct tb_usb3_gt_port *gt, *n;
+
+	guard(mutex)(&usb3_gt_ports_lock);
+	list_for_each_entry_safe(gt, n, &usb3_gt_ports, list) {
+		if (gt->port != port || gt->index != index)
+			continue;
+
+		tb_port_dbg(port, "host %u released USB3 Gen T port %u\n",
+			    gt->hc_index, gt->number);
+		list_del(&gt->list);
+		kfree(gt);
+		return;
+	}
+}
+
+static void tb_usb3_gt_ports_release(const struct tb *tb)
+{
+	struct tb_usb3_gt_port *gt, *n;
+
+	guard(mutex)(&usb3_gt_ports_lock);
+	list_for_each_entry_safe(gt, n, &usb3_gt_ports, list) {
+		if (gt->port->sw->tb == tb) {
+			list_del(&gt->list);
+			kfree(gt);
+		}
+	}
+}
+
+static struct tb_port *
+tb_alloc_usb3_gt_down_full(struct tb_switch *root, const struct tb_port *up,
+			   unsigned int *index)
+{
+	struct tb_port *down;
+	int ret;
+
+	/* First let the userspace to determine the adapter */
+	tb_switch_for_each_port(root, down) {
+		if (!tb_port_is_usb3_gt_down(down))
+			continue;
+
+		ret = tb_bpf_tunnel_preference(down, up);
+		switch (ret) {
+		case 0:
+			tb_port_dbg(down,
+				    "skipping USB3 Gen T adapter due to userspace preference\n");
+			continue;
+		case 1:
+			tb_port_dbg(down, "userspace preferred USB3 Gen T adapter\n");
+			break;
+		default:
+			continue;
+		}
+
+		ret = tb_usb3_gt_port_alloc(down);
+		if (ret >= 0) {
+			*index = ret;
+			return down;
+		}
+	}
+
+	/* Otherwise pick the next available userspace does not object to */
+	tb_switch_for_each_port(root, down) {
+		if (!tb_port_is_usb3_gt_down(down))
+			continue;
+
+		if (!tb_bpf_tunnel_preference(down, up)) {
+			tb_port_dbg(down,
+				    "skipping USB3 Gen T adapter due to userspace preference\n");
+			continue;
+		}
+
+		ret = tb_usb3_gt_port_alloc(down);
+		if (ret >= 0) {
+			*index = ret;
+			return down;
+		}
+	}
+
+	return NULL;
+}
+
+static struct tb_port *
+tb_alloc_usb3_gt_down(struct tb *tb, const struct tb_port *up,
+		      unsigned int *index)
+{
+	struct tb_switch *host = tb->root_switch;
+	struct tb_port *down, *port;
+	int ret;
+
+	/*
+	 * With full connectivity each downstream Gen T adapter can be
+	 * mapped to any USB4 port so any of them with a free Gen T port
+	 * will do. Otherwise the mapping is 1:1 as it is with Gen X.
+	 */
+	ret = usb4_switch_usb3_gt_full(host);
+	switch (ret) {
+	case 0:
+		break;
+	case 1:
+		return tb_alloc_usb3_gt_down_full(host, up, index);
+	default:
+		return NULL;
+	}
+
+	/* The USB4 port of the host router this tunnel goes through */
+	port = tb_port_at(tb_route(up->sw), host);
+	if (!port)
+		return NULL;
+
+	down = usb4_switch_map_usb3_gt_down(host, port);
+	if (!down)
+		return NULL;
+
+	/*
+	 * There is only one adapter to choose from so userspace can just
+	 * veto using it, and we fall back to Gen X tunneling instead.
+	 */
+	if (!tb_bpf_tunnel_preference(down, up)) {
+		tb_port_dbg(down,
+			    "skipping USB3 Gen T adapter due to userspace preference\n");
+		return NULL;
+	}
+
+	ret = tb_usb3_gt_port_alloc(down);
+	if (ret < 0)
+		return NULL;
+
+	*index = ret;
+	return down;
+}
+
+static int tb_tunnel_usb3_gt(struct tb *tb, struct tb_switch *sw,
+			     bool *gx_coupled)
+{
+	int ret, nports, i, ntunnels, available_up, available_down;
+	struct tb_cm *tcm = tb_priv(tb);
+	struct tb_port *up;
+
+	up = tb_switch_find_port(sw, TB_TYPE_USB3_GT_UP);
+	if (!up)
+		return -EOPNOTSUPP;
+	if (!tb_switch_find_port(tb->root_switch, TB_TYPE_USB3_GT_DOWN))
+		return -EOPNOTSUPP;
+	if (!sw->link_usb4)
+		return -EOPNOTSUPP;
+
+	nports = usb4_usb3_gt_port_count(up);
+	if (nports < 0)
+		return nports;
+
+	for (i = 0, ntunnels = 0; i < nports; i++) {
+		struct tb_tunnel *tunnel;
+		struct tb_port *down;
+		unsigned int index;
+
+		/*
+		 * Skip the Gen T ports that already have a tunnel, such as
+		 * the ones the boot firmware created and we discovered, but
+		 * still count them in so that we do not end up setting up a
+		 * Gen X tunnel in parallel.
+		 */
+		ret = usb4_usb3_gt_port_is_enabled(up, i);
+		switch (ret) {
+		case 0:
+			break;
+		case 1:
+			ntunnels++;
+			continue;
+		default:
+			return ret;
+		}
+
+		down = tb_alloc_usb3_gt_down(tb, up, &index);
+		if (!down) {
+			/*
+			 * No Gen T port available in the host router so
+			 * let the device router know this one cannot be
+			 * used.
+			 */
+			ret = usb4_usb3_gt_port_not_available(up, i);
+			if (ret)
+				return ret;
+			continue;
+		}
+
+		ret = tb_available_bandwidth(tb, down, up, &available_up, &available_down,
+					     true);
+		if (ret) {
+			tb_usb3_gt_port_free(down, index);
+			return ret;
+		}
+
+		tb_port_dbg(up, "available bandwidth for new USB3 Gen T tunnel %d/%d Mb/s\n",
+			    available_up, available_down);
+
+		if (available_up < 1500 || available_down < 1500)
+			tb_tunnel_event(tb, TB_TUNNEL_LOW_BANDWIDTH,
+					TB_TUNNEL_USB3_GT, down, up);
+
+		tunnel = tb_tunnel_alloc_usb3_gt(tb, up, i, down, index,
+						 available_up, available_down);
+		if (!tunnel) {
+			tb_usb3_gt_port_free(down, index);
+			return -ENOMEM;
+		}
+
+		if (tb_tunnel_activate(tunnel)) {
+			tb_port_info(up, "USB3 Gen T tunnel activation failed, aborting\n");
+			tb_tunnel_put(tunnel);
+			tb_usb3_gt_port_free(down, index);
+			return -EIO;
+		}
+
+		list_add_tail(&tunnel->list, &tcm->tunnel_list);
+		ntunnels++;
+	}
+
+	if (!ntunnels)
+		return -EOPNOTSUPP;
+
+	/*
+	 * We got at least one Gen T tunnel so if we cannot tell whether the
+	 * Gen X adapter is coupled with this one, assume it is and leave the
+	 * Gen X tunnel out.
+	 */
+	*gx_coupled = usb4_usb3_gt_port_is_gx_coupled(up) != 0;
+	return 0;
+}
+
+static int tb_tunnel_usb3(struct tb *tb, struct tb_switch *sw)
+{
+	bool gx_coupled = false;
+	int ret;
+
+	if (!tb_acpi_may_tunnel_usb3()) {
+		tb_dbg(tb, "USB3 tunneling disabled, not creating tunnel\n");
+		return 0;
+	}
+
+	/*
+	 * If both host router and the device router have Gen T adapter
+	 * we try first setup a Gen T tunnel.
+	 */
+	ret = tb_tunnel_usb3_gt(tb, sw, &gx_coupled);
+	if (ret && ret != -EOPNOTSUPP)
+		return ret;
+	/* Then we setup Gen X tunnel if it's not coupled to the Gen T */
+	if (gx_coupled)
+		return 0;
+	return tb_tunnel_usb3_gx(tb, sw);
 }
 
 static int tb_create_usb3_tunnels(struct tb_switch *sw)
@@ -1719,11 +2148,11 @@ static void tb_detach_bandwidth_group(struct tb_port *in)
 static void tb_discover_tunnels(struct tb *tb)
 {
 	struct tb_cm *tcm = tb_priv(tb);
-	struct tb_tunnel *tunnel;
+	struct tb_tunnel *tunnel, *n;
 
 	tb_switch_discover_tunnels(tb->root_switch, &tcm->tunnel_list);
 
-	list_for_each_entry(tunnel, &tcm->tunnel_list, list) {
+	list_for_each_entry_safe(tunnel, n, &tcm->tunnel_list, list) {
 		if (tb_tunnel_is_pci(tunnel)) {
 			struct tb_switch *parent = tunnel->dst_port->sw;
 
@@ -1740,6 +2169,20 @@ static void tb_discover_tunnels(struct tb *tb)
 			pm_runtime_get_sync(&out->sw->dev);
 
 			tb_discover_bandwidth_group(tcm, in, out);
+		} else if (tb_tunnel_is_usb3_gt(tunnel)) {
+			/*
+			 * Take the Gen T port the tunnel already uses into
+			 * use so that we do not hand it out again. If that
+			 * is not possible we cannot keep the tunnel either.
+			 */
+			if (tb_usb3_gt_port_claim(tunnel->src_port,
+						  tunnel->gt_down_index)) {
+				tb_tunnel_warn(tunnel,
+					       "failed to claim USB3 Gen T port, tearing down\n");
+				tb_tunnel_deactivate(tunnel);
+				list_del(&tunnel->list);
+				tb_tunnel_put(tunnel);
+			}
 		}
 	}
 }
@@ -1781,6 +2224,10 @@ static void tb_deactivate_and_free_tunnel(struct tb_tunnel *tunnel)
 
 	case TB_TUNNEL_USB3_GX:
 		tb_reclaim_usb3_bandwidth(tb, src_port, dst_port);
+		break;
+
+	case TB_TUNNEL_USB3_GT:
+		tb_usb3_gt_port_free(src_port, tunnel->gt_down_index);
 		break;
 
 	default:
@@ -3133,6 +3580,7 @@ static void tb_stop(struct tb *tb)
 			tb_tunnel_deactivate(tunnel);
 		tb_tunnel_put(tunnel);
 	}
+	tb_usb3_gt_ports_release(tb);
 	/*
 	 * Signal disconnect to connected devices before the router tree is
 	 * removed below. A Thunderbolt 3 device directly connected to a USB4
@@ -3371,7 +3819,7 @@ static int tb_resume_noirq(struct tb *tb, bool hibernate)
 		 * If we have it saved assume the restore kernel had it
 		 * as well.
 		 */
-		if (usb3_delay && tb_tunnel_is_usb3_gx(tunnel)) {
+		if (usb3_delay && tb_tunnel_is_usb3(tunnel)) {
 			msleep(500);
 			usb3_delay = false;
 		}
