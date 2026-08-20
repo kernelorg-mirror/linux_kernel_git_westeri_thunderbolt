@@ -385,7 +385,7 @@ struct tb_tunnel *tb_tunnel_discover_pci(struct tb *tb, struct tb_port *down)
 	struct tb_tunnel *tunnel;
 	struct tb_path *path;
 
-	if (!tb_pci_port_is_enabled(down))
+	if (tb_pci_port_is_enabled(down) != 1)
 		return NULL;
 
 	tunnel = tb_tunnel_alloc(tb, 2, TB_TUNNEL_PCI);
@@ -431,7 +431,7 @@ struct tb_tunnel *tb_tunnel_discover_pci(struct tb *tb, struct tb_port *down)
 		goto err_deactivate;
 	}
 
-	if (!tb_pci_port_is_enabled(tunnel->dst_port)) {
+	if (tb_pci_port_is_enabled(tunnel->dst_port) != 1) {
 		tb_tunnel_warn(tunnel,
 			       "tunnel is not fully activated, cleaning up\n");
 		goto err_deactivate;
@@ -1559,7 +1559,7 @@ struct tb_tunnel *tb_tunnel_discover_dp(struct tb *tb, struct tb_port *in,
 	if (WARN_ON(!callback))
 		return NULL;
 
-	if (!tb_dp_port_is_enabled(in))
+	if (tb_dp_port_is_enabled(in) != 1)
 		return NULL;
 
 	tunnel = tb_tunnel_alloc(tb, 3, TB_TUNNEL_DP);
@@ -1610,10 +1610,10 @@ struct tb_tunnel *tb_tunnel_discover_dp(struct tb *tb, struct tb_port *in,
 		goto err_deactivate;
 	}
 
-	if (!tb_dp_port_is_enabled(tunnel->dst_port))
+	if (tb_dp_port_is_enabled(tunnel->dst_port) != 1)
 		goto err_deactivate;
 
-	if (!tb_dp_port_hpd_is_active(tunnel->dst_port))
+	if (tb_dp_port_hpd_is_active(tunnel->dst_port) != 1)
 		goto err_deactivate;
 
 	if (port != tunnel->src_port) {
@@ -2113,7 +2113,7 @@ struct tb_tunnel *tb_tunnel_discover_usb3(struct tb *tb, struct tb_port *down)
 	struct tb_tunnel *tunnel;
 	struct tb_path *path;
 
-	if (!tb_usb3_port_is_enabled(down))
+	if (tb_usb3_port_is_enabled(down) != 1)
 		return NULL;
 
 	tunnel = tb_tunnel_alloc(tb, 2, TB_TUNNEL_USB3);
@@ -2159,7 +2159,7 @@ struct tb_tunnel *tb_tunnel_discover_usb3(struct tb *tb, struct tb_port *down)
 		goto err_deactivate;
 	}
 
-	if (!tb_usb3_port_is_enabled(tunnel->dst_port)) {
+	if (tb_usb3_port_is_enabled(tunnel->dst_port) != 1) {
 		tb_tunnel_warn(tunnel,
 			       "tunnel is not fully activated, cleaning up\n");
 		goto err_deactivate;
