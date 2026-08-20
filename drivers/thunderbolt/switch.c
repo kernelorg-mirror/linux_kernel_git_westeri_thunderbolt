@@ -1439,44 +1439,21 @@ static bool tb_port_resume(struct tb_port *port)
 }
 
 /**
- * tb_port_is_enabled() - Is the adapter port enabled
- * @port: Port to check
- *
- * Return: %true if port is enabled, %false otherwise.
- */
-bool tb_port_is_enabled(struct tb_port *port)
-{
-	switch (port->config.type) {
-	case TB_TYPE_PCIE_UP:
-	case TB_TYPE_PCIE_DOWN:
-		return tb_pci_port_is_enabled(port);
-
-	case TB_TYPE_DP_HDMI_IN:
-	case TB_TYPE_DP_HDMI_OUT:
-		return tb_dp_port_is_enabled(port);
-
-	case TB_TYPE_USB3_UP:
-	case TB_TYPE_USB3_DOWN:
-		return tb_usb3_port_is_enabled(port);
-
-	default:
-		return false;
-	}
-}
-
-/**
  * tb_usb3_port_is_enabled() - Is the USB3 adapter port enabled
  * @port: USB3 adapter port to check
  *
- * Return: %true if port is enabled, %false otherwise.
+ * Return: %1 if port is enabled, %0 if not and negative errno in case
+ * of error.
  */
-bool tb_usb3_port_is_enabled(struct tb_port *port)
+int tb_usb3_port_is_enabled(struct tb_port *port)
 {
 	u32 data;
+	int ret;
 
-	if (tb_port_read(port, &data, TB_CFG_PORT,
-			 port->cap_adap + ADP_USB3_CS_0, 1))
-		return false;
+	ret = tb_port_read(port, &data, TB_CFG_PORT,
+			   port->cap_adap + ADP_USB3_CS_0, 1);
+	if (ret)
+		return ret;
 
 	return !!(data & ADP_USB3_CS_0_PE);
 }
@@ -1503,15 +1480,18 @@ int tb_usb3_port_enable(struct tb_port *port, bool enable)
  * tb_pci_port_is_enabled() - Is the PCIe adapter port enabled
  * @port: PCIe port to check
  *
- * Return: %true if port is enabled, %false otherwise.
+ * Return: %1 if port is enabled, %0 if not and negative errno in case
+ * of error.
  */
-bool tb_pci_port_is_enabled(struct tb_port *port)
+int tb_pci_port_is_enabled(struct tb_port *port)
 {
 	u32 data;
+	int ret;
 
-	if (tb_port_read(port, &data, TB_CFG_PORT,
-			 port->cap_adap + ADP_PCIE_CS_0, 1))
-		return false;
+	ret = tb_port_read(port, &data, TB_CFG_PORT,
+			   port->cap_adap + ADP_PCIE_CS_0, 1);
+	if (ret)
+		return ret;
 
 	return !!(data & ADP_PCIE_CS_0_PE);
 }
@@ -1598,15 +1578,18 @@ int tb_dp_port_set_hops(struct tb_port *port, unsigned int video,
  * tb_dp_port_is_enabled() - Is DP adapter port enabled
  * @port: DP adapter port to check
  *
- * Return: %true if DP port is enabled, %false otherwise.
+ * Return: %1 if port is enabled, %0 if not and negative errno in case
+ * of error.
  */
-bool tb_dp_port_is_enabled(struct tb_port *port)
+int tb_dp_port_is_enabled(struct tb_port *port)
 {
 	u32 data[2];
+	int ret;
 
-	if (tb_port_read(port, data, TB_CFG_PORT, port->cap_adap + ADP_DP_CS_0,
-			 ARRAY_SIZE(data)))
-		return false;
+	ret = tb_port_read(port, data, TB_CFG_PORT,
+			  port->cap_adap + ADP_DP_CS_0, ARRAY_SIZE(data));
+	if (ret)
+		return ret;
 
 	return !!(data[0] & (ADP_DP_CS_0_VE | ADP_DP_CS_0_AE));
 }

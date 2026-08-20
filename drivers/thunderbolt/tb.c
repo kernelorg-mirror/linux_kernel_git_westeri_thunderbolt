@@ -504,28 +504,6 @@ static void tb_remove_xdomain(struct tb_port *port)
 	tb_xdomain_put(xd);
 }
 
-/*
- * Returns the first inactive port on @sw.
- */
-static struct tb_port *tb_find_unused_port(struct tb_switch *sw,
-					   enum tb_port_type type)
-{
-	struct tb_port *port;
-
-	tb_switch_for_each_port(sw, port) {
-		if (tb_is_upstream_port(port))
-			continue;
-		if (port->config.type != type)
-			continue;
-		if (!port->cap_adap)
-			continue;
-		if (tb_port_is_enabled(port))
-			continue;
-		return port;
-	}
-	return NULL;
-}
-
 static struct tb_port *tb_find_usb3_down(struct tb_switch *sw,
 					 const struct tb_port *port)
 {
@@ -989,7 +967,7 @@ static int tb_tunnel_usb3(struct tb *tb, struct tb_switch *sw)
 		 * there is no point setting up a new tunnel.
 		 */
 		parent_up = tb_switch_find_port(parent, TB_TYPE_USB3_UP);
-		if (!parent_up || !tb_port_is_enabled(parent_up))
+		if (!parent_up || tb_usb3_port_is_enabled(parent_up) != 1)
 			return 0;
 
 		/* Make all unused bandwidth available for the new tunnel */
@@ -1865,7 +1843,7 @@ static void tb_free_unplugged_children(struct tb_switch *sw)
 static struct tb_port *tb_find_pcie_down(struct tb_switch *sw,
 					 const struct tb_port *port)
 {
-	struct tb_port *down = NULL;
+	struct tb_port *down = NULL, *p;
 
 	/*
 	 * To keep plugging devices consistently in the same PCIe
@@ -1908,7 +1886,12 @@ static struct tb_port *tb_find_pcie_down(struct tb_switch *sw,
 	}
 
 out:
-	return tb_find_unused_port(sw, TB_TYPE_PCIE_DOWN);
+	tb_switch_for_each_port(sw, p) {
+		if (tb_port_is_pcie_down(p) && !tb_pci_port_is_enabled(p))
+			return p;
+	}
+
+	return NULL;
 }
 
 static struct tb_port *tb_find_dp_out(struct tb *tb, struct tb_port *prev)
@@ -1921,7 +1904,7 @@ static struct tb_port *tb_find_dp_out(struct tb *tb, struct tb_port *prev)
 		if (!tb_port_is_dpout(port))
 			continue;
 
-		if (tb_port_is_enabled(port)) {
+		if (tb_dp_port_is_enabled(port)) {
 			tb_port_dbg(port, "DP OUT in use\n");
 			continue;
 		}
@@ -2110,7 +2093,7 @@ static struct tb_port *tb_find_dp_in(struct tb *tb, struct tb_port *out)
 		if (!tb_port_is_dpin(port))
 			continue;
 
-		if (tb_port_is_enabled(port)) {
+		if (tb_dp_port_is_enabled(port)) {
 			tb_port_dbg(port, "DP IN in use\n");
 			continue;
 		}
@@ -2375,7 +2358,7 @@ static void tb_dp_resource_available(struct tb *tb, struct tb_port *port)
 	struct tb_cm *tcm = tb_priv(tb);
 	struct tb_port *p;
 
-	if (tb_port_is_enabled(port))
+	if (tb_dp_port_is_enabled(port))
 		return;
 
 	list_for_each_entry(p, &tcm->dp_resources, list) {
