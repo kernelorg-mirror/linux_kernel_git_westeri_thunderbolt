@@ -23,6 +23,7 @@
 #define PORT_CAP_POWER_LEN	2
 #define PORT_CAP_LANE_LEN	3
 #define PORT_CAP_USB3_GX_LEN	5
+#define PORT_CAP_USB3_GT_LEN	2
 #define PORT_CAP_DP_V1_LEN	9
 #define PORT_CAP_DP_V2_LEN	14
 #define PORT_CAP_TMU_V1_LEN	8
@@ -2198,6 +2199,17 @@ static void port_cap_show(struct tb_port *port, struct seq_file *s,
 		} else if (tb_port_is_usb3_gx_down(port) ||
 			   tb_port_is_usb3_gx_up(port)) {
 			length = PORT_CAP_USB3_GX_LEN;
+		} else if (tb_port_is_usb3_gt_down(port) ||
+			   tb_port_is_usb3_gt_up(port)) {
+			/* The size depends on the number of Gen T Ports */
+			ret = usb4_usb3_gt_port_count(port);
+			if (ret < 0) {
+				seq_printf(s, "0x%04x <capability read failed>\n",
+					   cap);
+				return;
+			}
+			length = PORT_CAP_USB3_GT_LEN +
+				 ret * ADP_USB3_GT_PORT_CS_SIZE;
 		} else {
 			seq_printf(s, "0x%04x <unsupported capability 0x%02x>\n",
 				   cap, header.basic.cap);
