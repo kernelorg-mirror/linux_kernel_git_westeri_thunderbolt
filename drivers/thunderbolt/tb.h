@@ -1317,18 +1317,17 @@ int tb_switch_find_cap(struct tb_switch *sw, enum tb_switch_cap cap);
 int tb_switch_next_cap(struct tb_switch *sw, unsigned int offset);
 int tb_port_find_cap(struct tb_port *port, enum tb_port_cap cap);
 int tb_port_next_cap(struct tb_port *port, unsigned int offset);
-bool tb_port_is_enabled(struct tb_port *port);
 
-bool tb_usb3_port_is_enabled(struct tb_port *port);
+int tb_usb3_port_is_enabled(struct tb_port *port);
 int tb_usb3_port_enable(struct tb_port *port, bool enable);
 
-bool tb_pci_port_is_enabled(struct tb_port *port);
+int tb_pci_port_is_enabled(struct tb_port *port);
 int tb_pci_port_enable(struct tb_port *port, bool enable);
 
 int tb_dp_port_hpd_is_active(struct tb_port *port);
 int tb_dp_port_set_hops(struct tb_port *port, unsigned int video,
 			unsigned int aux_tx, unsigned int aux_rx);
-bool tb_dp_port_is_enabled(struct tb_port *port);
+int tb_dp_port_is_enabled(struct tb_port *port);
 int tb_dp_port_enable(struct tb_port *port, bool enable);
 
 struct tb_path *tb_path_discover(struct tb_port *src, int src_hopid,
