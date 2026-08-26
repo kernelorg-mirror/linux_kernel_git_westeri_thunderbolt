@@ -110,6 +110,23 @@ struct tb_switch_tmu {
 };
 
 /**
+ * enum tb_switch_data_path - Preferred single data path of a router
+ * @TB_SWITCH_DATA_PATH_ANY: Router does not limit the number of data paths
+ * @TB_SWITCH_DATA_PATH_PCI: Router supports a single data path and prefers
+ *			     it to be used for PCIe tunneling
+ * @TB_SWITCH_DATA_PATH_USB3_GT: Router supports a single data path and
+ *				 prefers it to be used for USB3 Gen T tunneling
+ *
+ * A router may only be able to run one protocol tunnel at a time. Such
+ * router advertises this in its DROM along with the tunneling it prefers.
+ */
+enum tb_switch_data_path {
+	TB_SWITCH_DATA_PATH_ANY,
+	TB_SWITCH_DATA_PATH_PCI,
+	TB_SWITCH_DATA_PATH_USB3_GT,
+};
+
+/**
  * struct tb_switch - a thunderbolt switch
  * @dev: Device for the switch
  * @config: Switch configuration
@@ -154,6 +171,7 @@ struct tb_switch_tmu {
  * @rpm_complete: Completion used to wait for runtime resume to
  *		  complete (ICM only)
  * @quirks: Quirks used for this Thunderbolt switch
+ * @data_path: Data path the router prefers if it only supports one
  * @credit_allocation: Are the below buffer allocation parameters valid
  * @max_usb3_gx_credits: Router preferred number of buffers for USB3 Gen X
  * @min_dp_aux_credits: Router preferred minimum number of buffers for DP AUX
@@ -208,6 +226,7 @@ struct tb_switch {
 	u8 depth;
 	struct completion rpm_complete;
 	unsigned long quirks;
+	enum tb_switch_data_path data_path;
 	bool credit_allocation;
 	unsigned int max_usb3_gx_credits;
 	unsigned int min_dp_aux_credits;

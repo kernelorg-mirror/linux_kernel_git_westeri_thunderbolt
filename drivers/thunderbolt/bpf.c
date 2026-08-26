@@ -103,6 +103,9 @@ static int tb_bpf_ops_btf_struct_access(struct bpf_verifier_log *log,
 		case offsetof(struct tb_switch, quirks):
 			end = offsetofend(struct tb_switch, quirks);
 			break;
+		case offsetof(struct tb_switch, data_path):
+			end = offsetofend(struct tb_switch, data_path);
+			break;
 		case offsetof(struct tb_switch, max_usb3_gx_credits):
 			end = offsetofend(struct tb_switch, max_usb3_gx_credits);
 			break;

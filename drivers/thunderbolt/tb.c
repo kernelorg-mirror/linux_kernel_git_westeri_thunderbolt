@@ -117,6 +117,8 @@ static void __tb_disconnect_dma_paths(struct tb *tb, struct tb_port *port_a,
 				      struct tb_port *port_b, int b_in_hopid,
 				      int b_out_hopid);
 static void tb_scan_port(struct tb_port *port);
+static struct tb_port *tb_find_pcie_down(struct tb_switch *sw,
+					 const struct tb_port *port);
 static void tb_handle_hotplug(struct work_struct *work);
 static void tb_dp_resource_unavailable(struct tb *tb, struct tb_port *port,
 				       const char *reason);
@@ -1330,8 +1332,31 @@ tb_alloc_usb3_gt_down(struct tb *tb, const struct tb_port *up,
 	return down;
 }
 
-static int tb_tunnel_usb3_gt(struct tb *tb, struct tb_switch *sw,
-			     bool *gx_coupled)
+static bool tb_can_tunnel_pcie(struct tb_switch *sw)
+{
+	const struct tb_port *port;
+
+	if (!tb_acpi_may_tunnel_pcie())
+		return false;
+	if (!tb_switch_find_port(sw, TB_TYPE_PCIE_UP))
+		return false;
+
+	port = tb_switch_downstream_port(sw);
+	return !!tb_find_pcie_down(tb_switch_parent(sw), port);
+}
+
+static bool tb_has_pcie_tunnel(struct tb_switch *sw)
+{
+	struct tb_port *up;
+
+	up = tb_switch_find_port(sw, TB_TYPE_PCIE_UP);
+	if (!up)
+		return false;
+	return !!tb_find_tunnel(sw->tb, TB_TUNNEL_PCI, NULL, up);
+}
+
+static int
+tb_tunnel_usb3_gt(struct tb *tb, struct tb_switch *sw, bool *gx_coupled)
 {
 	int ret, nports, i, ntunnels, available_up, available_down;
 	struct tb_cm *tcm = tb_priv(tb);
@@ -1348,6 +1373,28 @@ static int tb_tunnel_usb3_gt(struct tb *tb, struct tb_switch *sw,
 	nports = usb4_usb3_gt_port_count(up);
 	if (nports < 0)
 		return nports;
+
+	/*
+	 * A router that only supports a single data path runs either
+	 * Gen T or PCIe tunneling but not both.
+	 */
+	if (sw->data_path != TB_SWITCH_DATA_PATH_ANY) {
+		/*
+		 * If there is an existing PCIe tunnel already, then
+		 * that takes preference and we don't try to create Gen T
+		 * tunnel anymore.
+		 */
+		if (tb_has_pcie_tunnel(sw)) {
+			tb_sw_dbg(sw,
+				  "single data path already used by a PCIe tunnel\n");
+			return -EOPNOTSUPP;
+		}
+		if (sw->data_path == TB_SWITCH_DATA_PATH_PCI &&
+		    tb_can_tunnel_pcie(sw)) {
+			tb_sw_dbg(sw, "leaving the single data path for PCIe\n");
+			return -EOPNOTSUPP;
+		}
+	}
 
 	for (i = 0, ntunnels = 0; i < nports; i++) {
 		struct tb_tunnel *tunnel;
@@ -2862,6 +2909,16 @@ static int tb_disconnect_pci(struct tb *tb, struct tb_switch *sw)
 	return 0;
 }
 
+static bool tb_has_usb3_gt_tunnel(struct tb_switch *sw)
+{
+	struct tb_port *up;
+
+	up = tb_switch_find_port(sw, TB_TYPE_USB3_GT_UP);
+	if (!up)
+		return false;
+	return !!tb_find_tunnel(sw->tb, TB_TUNNEL_USB3_GT, NULL, up);
+}
+
 static void tb_pci_post_activate(struct tb_tunnel *tunnel)
 {
 	struct tb_switch *sw = tunnel->dst_port->sw;
@@ -2886,6 +2943,17 @@ static int tb_tunnel_pci(struct tb *tb, struct tb_switch *sw)
 	up = tb_switch_find_port(sw, TB_TYPE_PCIE_UP);
 	if (!up)
 		return 0;
+
+	/*
+	 * A router that only supports a single data path cannot tunnel
+	 * PCIe if the data path is already taken by Gen T tunneling.
+	 */
+	if (sw->data_path != TB_SWITCH_DATA_PATH_ANY &&
+	    tb_has_usb3_gt_tunnel(sw)) {
+		tb_sw_warn(sw,
+			   "single data path already used by a USB3 Gen T tunnel\n");
+		return -EOPNOTSUPP;
+	}
 
 	/*
 	 * Look up available down port. Since we are chaining it should
