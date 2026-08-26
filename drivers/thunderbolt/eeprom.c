@@ -246,6 +246,7 @@ enum tb_drom_generic_entry_type {
 	TB_DROM_ENTRY_VENDOR_NAME = 0x01,
 	TB_DROM_ENTRY_MODEL_NAME = 0x02,
 	TB_DROM_ENTRY_DESC = 0x09,
+	TB_DROM_ENTRY_SINGLE_DATA_PATH = 0x0e,
 	TB_DROM_ENTRY_DPTX_RANK = 0x0f,
 	TB_DROM_ENTRY_EMBEDDED_LINK = 0x10,
 };
@@ -298,6 +299,11 @@ struct tb_drom_entry_desc {
 	u32 TID;
 	u8 productHWRevision;
 };
+
+/* Preferred single data path entry */
+#define SINGLE_DATA_PATH_PREF_MASK	0x03
+#define SINGLE_DATA_PATH_PREF_PCI	0x0
+#define SINGLE_DATA_PATH_PREF_USB3_GT	0x1
 
 /* DPTX ranking entry */
 #define DPTX_RANK_ADAPTER_MASK		0x3f
@@ -374,6 +380,33 @@ static int tb_drom_parse_entry_generic(struct tb_switch *sw,
 			sw->vendor = desc->idVendor;
 			sw->device = desc->idProduct;
 		}
+		break;
+	}
+	case TB_DROM_ENTRY_SINGLE_DATA_PATH: {
+		u8 pref;
+
+		if (header->len != 3) {
+			tb_sw_warn(sw, "invalid single data path record length %#x\n",
+				   header->len);
+			break;
+		}
+
+		pref = entry->data[1] & SINGLE_DATA_PATH_PREF_MASK;
+		switch (pref) {
+		case SINGLE_DATA_PATH_PREF_PCI:
+			tb_sw_dbg(sw, "single data path, prefers PCIe\n");
+			sw->data_path = TB_SWITCH_DATA_PATH_PCI;
+			break;
+		case SINGLE_DATA_PATH_PREF_USB3_GT:
+			tb_sw_dbg(sw, "single data path, prefers USB3 Gen T\n");
+			sw->data_path = TB_SWITCH_DATA_PATH_USB3_GT;
+			break;
+		default:
+			tb_sw_warn(sw, "invalid single data path preference %u\n",
+				   pref);
+			break;
+		}
+
 		break;
 	}
 	case TB_DROM_ENTRY_DPTX_RANK: {
