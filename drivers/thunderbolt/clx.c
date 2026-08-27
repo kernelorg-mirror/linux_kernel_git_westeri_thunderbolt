@@ -384,10 +384,6 @@ int tb_switch_clx_enable(struct tb_switch *sw, unsigned int clx)
 	     usb4_switch_version(sw) < 2))
 		return -EOPNOTSUPP;
 
-	ret = tb_switch_pm_secondary_resolve(sw);
-	if (ret)
-		return ret;
-
 	up = tb_upstream_port(sw);
 	down = tb_switch_downstream_port(sw);
 
@@ -401,6 +397,10 @@ int tb_switch_clx_enable(struct tb_switch *sw, unsigned int clx)
 
 	if (!up_clx_support || !down_clx_support)
 		return -EOPNOTSUPP;
+
+	ret = tb_switch_pm_secondary_resolve(sw);
+	if (ret)
+		return ret;
 
 	ret = tb_port_clx_enable(up, clx);
 	if (ret)
