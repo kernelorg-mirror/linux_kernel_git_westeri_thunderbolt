@@ -517,6 +517,7 @@ void tb_service_properties_changed(struct tb_service *svc);
  * @lock: Must be held during ring creation/destruction. Is acquired by
  *	  interrupt_work when dispatching interrupts to individual rings.
  * @dev: Device associated with this NHI instance
+ * @tb: Domain of this NHI
  * @ops: NHI specific optional ops
  * @iobase: MMIO space of the NHI
  * @tx_rings: All Tx rings available on this host controller
@@ -539,6 +540,7 @@ void tb_service_properties_changed(struct tb_service *svc);
 struct tb_nhi {
 	spinlock_t lock;
 	struct device *dev;
+	struct tb *tb;
 	const struct tb_nhi_ops *ops;
 	void __iomem *iobase;
 	struct tb_ring **tx_rings;
