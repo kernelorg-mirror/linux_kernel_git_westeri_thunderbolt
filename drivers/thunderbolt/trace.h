@@ -13,6 +13,7 @@
 #if !defined(TB_TRACE_H_) || defined(TRACE_HEADER_MULTI_READ)
 #define TB_TRACE_H_
 
+#include <linux/thunderbolt.h>
 #include <linux/trace_seq.h>
 #include <linux/tracepoint.h>
 
@@ -183,6 +184,144 @@ TRACE_EVENT(tb_rx,
 		  show_data(p, __entry->type, __get_dynamic_array(data),
 			    __entry->size)
 	)
+);
+
+#define show_ring_type(is_tx)	((is_tx) ? "tx" : "rx")
+
+TRACE_EVENT(tb_ring_start,
+	TP_PROTO(const struct tb_ring *ring),
+	TP_ARGS(ring),
+	TP_STRUCT__entry(
+		__field(int, index)
+		__field(bool, is_tx)
+		__field(int, hop)
+		__field(int, size)
+		__field(unsigned int, flags)
+		__field(int, e2e_tx_hop)
+		__field(u16, sof_mask)
+		__field(u16, eof_mask)
+	),
+	TP_fast_assign(
+		__entry->index = ring->nhi->tb->index;
+		__entry->is_tx = ring->is_tx;
+		__entry->hop = ring->hop;
+		__entry->size = ring->size;
+		__entry->flags = ring->flags;
+		__entry->e2e_tx_hop = ring->e2e_tx_hop;
+		__entry->sof_mask = ring->sof_mask;
+		__entry->eof_mask = ring->eof_mask;
+	),
+	TP_printk("ring=%s, hop=%d, domain=%d, size=%d, flags=%#x, e2e_tx_hop=%d, sof_mask=%#x, eof_mask=%#x",
+		  show_ring_type(__entry->is_tx), __entry->hop, __entry->index,
+		  __entry->size, __entry->flags, __entry->e2e_tx_hop,
+		  __entry->sof_mask, __entry->eof_mask
+	)
+);
+
+TRACE_EVENT(tb_ring_stop,
+	TP_PROTO(const struct tb_ring *ring, u16 hw_index),
+	TP_ARGS(ring, hw_index),
+	TP_STRUCT__entry(
+		__field(int, index)
+		__field(bool, is_tx)
+		__field(int, hop)
+		__field(int, head)
+		__field(int, tail)
+		__field(u16, hw_index)
+	),
+	TP_fast_assign(
+		__entry->index = ring->nhi->tb->index;
+		__entry->is_tx = ring->is_tx;
+		__entry->hop = ring->hop;
+		__entry->head = ring->head;
+		__entry->tail = ring->tail;
+		__entry->hw_index = hw_index;
+	),
+	TP_printk("ring=%s, hop=%d, domain=%d, head=%d, tail=%d, hw_index=%u",
+		  show_ring_type(__entry->is_tx), __entry->hop, __entry->index,
+		  __entry->head, __entry->tail, __entry->hw_index
+	)
+);
+
+DECLARE_EVENT_CLASS(tb_ring_state,
+	TP_PROTO(const struct tb_ring *ring),
+	TP_ARGS(ring),
+	TP_STRUCT__entry(
+		__field(int, index)
+		__field(bool, is_tx)
+		__field(int, hop)
+		__field(int, head)
+		__field(int, tail)
+	),
+	TP_fast_assign(
+		__entry->index = ring->nhi->tb->index;
+		__entry->is_tx = ring->is_tx;
+		__entry->hop = ring->hop;
+		__entry->head = ring->head;
+		__entry->tail = ring->tail;
+	),
+	TP_printk("ring=%s, hop=%d, domain=%d, head=%d, tail=%d",
+		  show_ring_type(__entry->is_tx), __entry->hop, __entry->index,
+		  __entry->head, __entry->tail
+	)
+);
+
+DEFINE_EVENT(tb_ring_state, tb_ring_notify,
+	TP_PROTO(const struct tb_ring *ring),
+	TP_ARGS(ring)
+);
+
+DEFINE_EVENT(tb_ring_state, tb_ring_interrupt,
+	TP_PROTO(const struct tb_ring *ring),
+	TP_ARGS(ring)
+);
+
+DECLARE_EVENT_CLASS(tb_ring_frame,
+	TP_PROTO(const struct tb_ring *ring, int desc,
+		 const struct ring_frame *frame, u32 flags),
+	TP_ARGS(ring, desc, frame, flags),
+	TP_STRUCT__entry(
+		__field(int, index)
+		__field(bool, is_tx)
+		__field(int, hop)
+		__field(int, desc)
+		__field(u64, addr)
+		__field(u32, size)
+		__field(u8, sof)
+		__field(u8, eof)
+		__field(u32, flags)
+	),
+	TP_fast_assign(
+		/* For RX these are only known once the frame is received */
+		bool valid = ring->is_tx || (flags & RING_DESC_COMPLETED);
+
+		__entry->index = ring->nhi->tb->index;
+		__entry->is_tx = ring->is_tx;
+		__entry->hop = ring->hop;
+		__entry->desc = desc;
+		__entry->addr = frame->buffer_phy;
+		__entry->size = valid ? tb_ring_frame_size(frame) : 0;
+		__entry->sof = valid ? frame->sof : 0;
+		__entry->eof = valid ? frame->eof : 0;
+		__entry->flags = flags;
+	),
+	TP_printk("ring=%s, hop=%d, domain=%d, desc=%d, addr=%#llx, size=%u, sof=%u, eof=%u, flags=%#x",
+		  show_ring_type(__entry->is_tx), __entry->hop, __entry->index,
+		  __entry->desc, __entry->addr, __entry->size, __entry->sof,
+		  __entry->eof, __entry->flags
+	)
+);
+
+DEFINE_EVENT(tb_ring_frame, tb_ring_post,
+	TP_PROTO(const struct tb_ring *ring, int desc,
+		 const struct ring_frame *frame, u32 flags),
+	TP_ARGS(ring, desc, frame, flags)
+);
+
+DEFINE_EVENT(tb_ring_frame, tb_ring_complete,
+	TP_PROTO(const struct tb_ring *ring, int desc,
+		 const struct ring_frame *frame, u32 flags),
+	TP_ARGS(ring, desc, frame, flags)
 );
 
 #endif /* TB_TRACE_H_ */

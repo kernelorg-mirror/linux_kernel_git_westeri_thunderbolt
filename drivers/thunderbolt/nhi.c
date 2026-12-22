@@ -25,6 +25,7 @@
 #include "nhi.h"
 #include "nhi_regs.h"
 #include "tb.h"
+#include "trace.h"
 
 #define RING_TYPE(ring) ((ring)->is_tx ? "TX ring" : "RX ring")
 
@@ -239,6 +240,14 @@ static void ring_iowrite32options(struct tb_ring *ring, u32 value, u32 offset)
 	iowrite32(value, ring_options_base(ring) + offset);
 }
 
+/* Returns index of the next descriptor the hardware is going to process */
+static u16 ring_hw_index(struct tb_ring *ring)
+{
+	u32 val = ioread32(ring_desc_base(ring) + 8);
+
+	return ring->is_tx ? val & 0xffff : val >> 16;
+}
+
 static bool ring_full(struct tb_ring *ring)
 {
 	return ((ring->head + 1) % ring->size) == ring->tail;
@@ -254,6 +263,7 @@ static void __ring_notify(struct tb_ring *ring)
 	lockdep_assert_held(&ring->lock);
 
 	if (ring->notify_pending) {
+		trace_tb_ring_notify(ring);
 		/*
 		 * The doorbell carries the absolute index of the head
 		 * so a single write covers all the descriptors posted
@@ -302,6 +312,7 @@ static void ring_write_descriptors(struct tb_ring *ring, bool notify)
 			descriptor->eof = frame->eof;
 			descriptor->sof = frame->sof;
 		}
+		trace_tb_ring_post(ring, ring->head, frame, flags);
 		ring->head = (ring->head + 1) % ring->size;
 		ring->notify_pending = true;
 	}
@@ -350,6 +361,8 @@ static void ring_work(struct work_struct *work)
 			frame->sof = ring->descriptors[ring->tail].sof;
 			frame->flags = ring->descriptors[ring->tail].flags;
 		}
+		trace_tb_ring_complete(ring, ring->tail, frame,
+				       ring->descriptors[ring->tail].flags);
 		ring->tail = (ring->tail + 1) % ring->size;
 	}
 	ring_write_descriptors(ring, true);
@@ -439,6 +452,8 @@ struct ring_frame *tb_ring_poll(struct tb_ring *ring)
 			frame->flags = ring->descriptors[ring->tail].flags;
 		}
 
+		trace_tb_ring_complete(ring, ring->tail, frame,
+				       ring->descriptors[ring->tail].flags);
 		ring->tail = (ring->tail + 1) % ring->size;
 
 		/*
@@ -491,6 +506,8 @@ static void __ring_interrupt(struct tb_ring *ring)
 {
 	if (!ring->running)
 		return;
+
+	trace_tb_ring_interrupt(ring);
 
 	if (ring->start_poll) {
 		__ring_interrupt_mask(ring, true);
@@ -807,6 +824,7 @@ void tb_ring_start(struct tb_ring *ring)
 	if (!(ring->flags & RING_FLAG_NO_INTERRUPT))
 		ring_interrupt_active(ring, true);
 	ring->running = true;
+	trace_tb_ring_start(ring);
 err:
 	spin_unlock(&ring->lock);
 	spin_unlock_irq(&ring->nhi->lock);
@@ -865,6 +883,10 @@ void tb_ring_stop(struct tb_ring *ring)
 			 RING_TYPE(ring), ring->hop);
 		goto err;
 	}
+	/* Must be done before the registers are cleared below */
+	if (trace_tb_ring_stop_enabled())
+		trace_tb_ring_stop(ring, ring_hw_index(ring));
+
 	if (!(ring->flags & RING_FLAG_NO_INTERRUPT))
 		ring_interrupt_active(ring, false);
 
@@ -1375,6 +1397,7 @@ int nhi_probe(struct tb_nhi *nhi)
 				    "failed to determine connection manager, aborting\n");
 		goto err;
 	}
+	nhi->tb = tb;
 
 	dev_dbg(dev, "NHI initialized, starting thunderbolt\n");
 
