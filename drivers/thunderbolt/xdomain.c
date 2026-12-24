@@ -1636,8 +1636,6 @@ static int tb_xdomain_get_properties(struct tb_xdomain *xd)
 		if (xd->vendor_name && xd->device_name)
 			dev_info(&xd->dev, "%s %s\n", xd->vendor_name,
 				 xd->device_name);
-
-		tb_xdomain_debugfs_init(xd);
 	} else {
 		kobject_uevent(&xd->dev.kobj, KOBJ_CHANGE);
 	}
@@ -1845,6 +1843,12 @@ static void tb_xdomain_services_work(struct work_struct *work)
 {
 	struct tb_xdomain *xd = container_of(work, typeof(*xd), services_work);
 	struct tb_property_dir *dir;
+	struct tb *tb = xd->tb;
+
+	scoped_guard(mutex, &tb->lock) {
+		if (!xd->removing)
+			tb_xdomain_debugfs_init(xd);
+	}
 
 	/* The state work may replace the remote properties meanwhile */
 	scoped_guard(mutex, &xd->lock) {
