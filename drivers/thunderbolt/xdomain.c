@@ -1596,8 +1596,6 @@ static int tb_xdomain_get_properties(struct tb_xdomain *xd)
 	xd->remote_property_block_gen = gen;
 	xd->remote_properties_stale = false;
 
-	tb_xdomain_update_link_attributes(xd);
-
 	mutex_unlock(&xd->lock);
 
 	kfree(block);
@@ -1846,8 +1844,10 @@ static void tb_xdomain_services_work(struct work_struct *work)
 	struct tb *tb = xd->tb;
 
 	scoped_guard(mutex, &tb->lock) {
-		if (!xd->removing)
+		if (!xd->removing) {
+			tb_xdomain_update_link_attributes(xd);
 			tb_xdomain_debugfs_init(xd);
+		}
 	}
 
 	/* The state work may replace the remote properties meanwhile */
@@ -2138,6 +2138,21 @@ static void tb_xdomain_link_exit(struct tb_xdomain *xd)
 	}
 }
 
+static void tb_xdomain_init_speed_width(struct tb_xdomain *xd,
+					struct tb_port *port)
+{
+	int ret;
+
+	ret = tb_port_get_link_speed(port);
+	if (ret > 0)
+		xd->link_speed = ret;
+	ret = tb_port_get_link_width(port);
+	if (ret > 0)
+		xd->link_width = ret;
+	else
+		xd->link_width = TB_LINK_WIDTH_SINGLE;
+}
+
 /**
  * tb_xdomain_alloc() - Allocate new XDomain object
  * @tb: Domain where the XDomain belongs
@@ -2171,6 +2186,7 @@ struct tb_xdomain *tb_xdomain_alloc(struct tb *tb, struct device *parent,
 	xd->tb = tb;
 	xd->route = route;
 	xd->local_max_hopid = down->config.max_in_hop_id;
+	tb_xdomain_init_speed_width(xd, down);
 	ida_init(&xd->service_ids);
 	ida_init(&xd->in_hopids);
 	ida_init(&xd->out_hopids);
