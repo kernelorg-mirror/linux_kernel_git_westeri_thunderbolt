@@ -806,6 +806,7 @@ static int tb_init_port(struct tb_port *port)
 
 	INIT_LIST_HEAD(&port->list);
 	port->pp_timeout_msec = TB_PORT_PENDING_TIMEOUT;
+	port->managed = true;
 
 	/* Control adapter does not have configuration space */
 	if (!port->port)

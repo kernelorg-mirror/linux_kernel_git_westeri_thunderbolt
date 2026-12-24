@@ -414,6 +414,80 @@ out:
 	return ret < 0 ? ret : count;
 }
 
+static int port_sb_managed_show(struct seq_file *s, void *not_used)
+{
+	const struct tb_port *port = s->private;
+
+	seq_printf(s, "%d\n", port->managed);
+	return 0;
+}
+
+static ssize_t
+port_sb_managed_write(struct file *file, const char __user *user_buf,
+		      size_t count, loff_t *ppos)
+{
+	struct seq_file *s = file->private_data;
+	struct tb_port *port = s->private;
+	struct usb4_port *usb4 = port->usb4;
+	struct tb *tb = port->sw->tb;
+	bool val;
+	int ret;
+
+	ret = kstrtobool_from_user(user_buf, count, &val);
+	if (ret)
+		return ret;
+
+	pm_runtime_get_sync(&usb4->dev);
+
+	if (mutex_lock_interruptible(&tb->lock)) {
+		ret = -ERESTARTSYS;
+		goto out_rpm_put;
+	}
+
+	if (val == port->managed)
+		goto out_unlock;
+
+	if (usb4_port_device_is_offline(usb4)) {
+		ret = -EBUSY;
+		goto out_unlock;
+	}
+
+	/*
+	 * Disconnect the link. The resulting unplug event tears down
+	 * everything behind the port, and the plug event that follows
+	 * is handled according to the new value.
+	 */
+	ret = tb_port_reset(port);
+	if (ret)
+		goto out_unlock;
+
+	port->managed = val;
+	tb_port_dbg(port, "%s by the connection manager\n",
+		    val ? "managed" : "not managed");
+
+	/* Keep the domain awake as long as the port is not managed */
+	if (val)
+		pm_runtime_put_noidle(&usb4->dev);
+	else
+		pm_runtime_get_noresume(&usb4->dev);
+
+out_unlock:
+	mutex_unlock(&tb->lock);
+out_rpm_put:
+	pm_runtime_mark_last_busy(&usb4->dev);
+	pm_runtime_put_autosuspend(&usb4->dev);
+
+	return ret < 0 ? ret : count;
+}
+DEBUGFS_ATTR_RW(port_sb_managed);
+
+static inline void port_sb_managed_init(struct dentry *dir, struct tb_port *port)
+{
+	if (!tb_is_upstream_port(port))
+		debugfs_create_file("managed", 0600, dir, port,
+				    &port_sb_managed_fops);
+}
+
 static ssize_t retimer_sb_regs_write(struct file *file,
 				     const char __user *user_buf,
 				     size_t count, loff_t *ppos)
@@ -446,6 +520,7 @@ out:
 
 	return ret < 0 ? ret : count;
 }
+
 #define DEBUGFS_MODE		0600
 #else
 #define port_regs_write		NULL
@@ -454,6 +529,9 @@ out:
 #define port_sb_regs_write	NULL
 #define retimer_sb_regs_write	NULL
 #define DEBUGFS_MODE		0400
+
+static inline void port_sb_managed_init(struct dentry *dir,
+					struct tb_port *port) { }
 #endif
 
 #if IS_ENABLED(CONFIG_USB4_DEBUGFS_MARGINING)
@@ -2566,9 +2644,11 @@ void tb_switch_debugfs_init(struct tb_switch *sw)
 		if (port->config.counters_support)
 			debugfs_create_file("counters", 0600, debugfs_dir, port,
 					    &counters_fops);
-		if (port->usb4)
+		if (port->usb4) {
 			debugfs_create_file("sb_regs", DEBUGFS_MODE, debugfs_dir,
 					    port, &port_sb_regs_fops);
+			port_sb_managed_init(debugfs_dir, port);
+		}
 		if (port->credit_pool)
 			debugfs_create_file("credits", 0400, debugfs_dir,
 					    port, &port_credits_fops);

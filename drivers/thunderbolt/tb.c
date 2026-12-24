@@ -1335,6 +1335,10 @@ static void tb_scan_port(struct tb_port *port)
 			 * Downstream switch is reachable through two ports.
 			 * Only scan on the primary port (link_nr == 0).
 			 */
+	if (!port->managed) {
+		tb_port_dbg(port, "not managed, skipping scan\n");
+		return;
+	}
 
 	if (port->usb4)
 		pm_runtime_get_sync(&port->usb4->dev);
