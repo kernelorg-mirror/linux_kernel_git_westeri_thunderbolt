@@ -235,8 +235,8 @@ static ssize_t regs_write(struct tb_switch *sw, struct tb_port *port,
 
 	pm_runtime_get_sync(&sw->dev);
 
-	if (mutex_lock_interruptible(&tb->lock)) {
-		ret = -ERESTARTSYS;
+	if (!mutex_trylock(&tb->lock)) {
+		ret = tb_restart_syscall();
 		goto out;
 	}
 
@@ -396,8 +396,8 @@ static ssize_t port_sb_regs_write(struct file *file, const char __user *user_buf
 
 	pm_runtime_get_sync(&sw->dev);
 
-	if (mutex_lock_interruptible(&tb->lock)) {
-		ret = -ERESTARTSYS;
+	if (!mutex_trylock(&tb->lock)) {
+		ret = tb_restart_syscall();
 		goto out;
 	}
 
@@ -429,8 +429,8 @@ static ssize_t retimer_sb_regs_write(struct file *file,
 
 	pm_runtime_get_sync(&rt->dev);
 
-	if (mutex_lock_interruptible(&tb->lock)) {
-		ret = -ERESTARTSYS;
+	if (!mutex_trylock(&tb->lock)) {
+		ret = tb_restart_syscall();
 		goto out;
 	}
 
@@ -630,8 +630,8 @@ margining_ber_level_write(struct file *file, const char __user *user_buf,
 	int ret = 0;
 	char *buf;
 
-	if (mutex_lock_interruptible(&tb->lock))
-		return -ERESTARTSYS;
+	if (!mutex_trylock(&tb->lock))
+		return tb_restart_syscall();
 
 	if (margining->software) {
 		ret = -EINVAL;
@@ -691,8 +691,8 @@ static int margining_caps_show(struct seq_file *s, void *not_used)
 	struct tb *tb = margining->port->sw->tb;
 	int ret = 0;
 
-	if (mutex_lock_interruptible(&tb->lock))
-		return -ERESTARTSYS;
+	if (!mutex_trylock(&tb->lock))
+		return tb_restart_syscall();
 
 	/* Dump the raw caps first */
 	for (int i = 0; i < ARRAY_SIZE(margining->caps); i++)
@@ -843,7 +843,7 @@ margining_lanes_write(struct file *file, const char __user *user_buf,
 	if (lane == -1)
 		return -EINVAL;
 
-	scoped_cond_guard(mutex_intr, return -ERESTARTSYS, &tb->lock) {
+	scoped_cond_guard(mutex_try, return tb_restart_syscall(), &tb->lock) {
 		if (lane == USB4_MARGINING_LANE_ALL && !all_lanes(margining))
 			return -EINVAL;
 		/*
@@ -865,7 +865,7 @@ static int margining_lanes_show(struct seq_file *s, void *not_used)
 	struct tb_port *port = margining->port;
 	struct tb *tb = port->sw->tb;
 
-	scoped_cond_guard(mutex_intr, return -ERESTARTSYS, &tb->lock) {
+	scoped_cond_guard(mutex_try, return tb_restart_syscall(), &tb->lock) {
 		for (int i = 0; i < ARRAY_SIZE(lane_names); i++) {
 			if (lane_names[i].lane == USB4_MARGINING_LANE_ALL &&
 			    !all_lanes(margining))
@@ -905,7 +905,7 @@ margining_voltage_time_offset_write(struct file *file,
 	if (ret)
 		return ret;
 
-	scoped_cond_guard(mutex_intr, return -ERESTARTSYS, &tb->lock) {
+	scoped_cond_guard(mutex_try, return tb_restart_syscall(), &tb->lock) {
 		if (!margining->software)
 			return -EOPNOTSUPP;
 
@@ -929,7 +929,7 @@ static int margining_voltage_time_offset_show(struct seq_file *s,
 	const struct tb_margining *margining = s->private;
 	struct tb *tb = margining->port->sw->tb;
 
-	scoped_cond_guard(mutex_intr, return -ERESTARTSYS, &tb->lock) {
+	scoped_cond_guard(mutex_try, return tb_restart_syscall(), &tb->lock) {
 		if (!margining->software)
 			return -EOPNOTSUPP;
 
@@ -969,7 +969,7 @@ margining_error_counter_write(struct file *file, const char __user *user_buf,
 
 	kfree(buf);
 
-	scoped_cond_guard(mutex_intr, return -ERESTARTSYS, &tb->lock) {
+	scoped_cond_guard(mutex_try, return tb_restart_syscall(), &tb->lock) {
 		if (!margining->software)
 			return -EOPNOTSUPP;
 
@@ -988,7 +988,7 @@ static int margining_error_counter_show(struct seq_file *s, void *not_used)
 	const struct tb_margining *margining = s->private;
 	struct tb *tb = margining->port->sw->tb;
 
-	scoped_cond_guard(mutex_intr, return -ERESTARTSYS, &tb->lock) {
+	scoped_cond_guard(mutex_try, return tb_restart_syscall(), &tb->lock) {
 		if (!margining->software)
 			return -EOPNOTSUPP;
 
@@ -1026,7 +1026,7 @@ margining_dwell_time_write(struct file *file, const char __user *user_buf,
 	if (ret)
 		return ret;
 
-	scoped_cond_guard(mutex_intr, return -ERESTARTSYS, &tb->lock) {
+	scoped_cond_guard(mutex_try, return tb_restart_syscall(), &tb->lock) {
 		if (!margining->software)
 			return -EOPNOTSUPP;
 
@@ -1041,7 +1041,7 @@ static int margining_dwell_time_show(struct seq_file *s, void *not_used)
 	struct tb_margining *margining = s->private;
 	struct tb *tb = margining->port->sw->tb;
 
-	scoped_cond_guard(mutex_intr, return -ERESTARTSYS, &tb->lock) {
+	scoped_cond_guard(mutex_try, return tb_restart_syscall(), &tb->lock) {
 		if (!margining->software)
 			return -EOPNOTSUPP;
 
@@ -1066,7 +1066,7 @@ margining_optional_voltage_offset_write(struct file *file, const char __user *us
 	if (ret)
 		return ret;
 
-	scoped_cond_guard(mutex_intr, return -ERESTARTSYS, &tb->lock) {
+	scoped_cond_guard(mutex_try, return tb_restart_syscall(), &tb->lock) {
 		margining->optional_voltage_offset_range = val;
 	}
 
@@ -1079,7 +1079,7 @@ static int margining_optional_voltage_offset_show(struct seq_file *s,
 	struct tb_margining *margining = s->private;
 	struct tb *tb = margining->port->sw->tb;
 
-	scoped_cond_guard(mutex_intr, return -ERESTARTSYS, &tb->lock) {
+	scoped_cond_guard(mutex_try, return tb_restart_syscall(), &tb->lock) {
 		seq_printf(s, "%u\n", margining->optional_voltage_offset_range);
 	}
 
@@ -1103,8 +1103,8 @@ static ssize_t margining_mode_write(struct file *file,
 
 	buf[count - 1] = '\0';
 
-	if (mutex_lock_interruptible(&tb->lock)) {
-		ret = -ERESTARTSYS;
+	if (!mutex_trylock(&tb->lock)) {
+		ret = tb_restart_syscall();
 		goto out_free;
 	}
 
@@ -1135,8 +1135,8 @@ static int margining_mode_show(struct seq_file *s, void *not_used)
 	struct tb *tb = margining->port->sw->tb;
 	const char *space = "";
 
-	if (mutex_lock_interruptible(&tb->lock))
-		return -ERESTARTSYS;
+	if (!mutex_trylock(&tb->lock))
+		return tb_restart_syscall();
 
 	if (supports_software(margining)) {
 		if (margining->software)
@@ -1302,8 +1302,8 @@ static int margining_run_write(void *data, u64 val)
 
 	pm_runtime_get_sync(dev);
 
-	if (mutex_lock_interruptible(&tb->lock)) {
-		ret = -ERESTARTSYS;
+	if (!mutex_trylock(&tb->lock)) {
+		ret = tb_restart_syscall();
 		goto out_rpm_put;
 	}
 
@@ -1391,8 +1391,8 @@ static ssize_t margining_results_write(struct file *file,
 	struct tb_margining *margining = s->private;
 	struct tb *tb = margining->port->sw->tb;
 
-	if (mutex_lock_interruptible(&tb->lock))
-		return -ERESTARTSYS;
+	if (!mutex_trylock(&tb->lock))
+		return tb_restart_syscall();
 
 	/* Just clear the results */
 	memset(margining->results, 0, sizeof(margining->results));
@@ -1482,8 +1482,8 @@ static int margining_results_show(struct seq_file *s, void *not_used)
 	struct tb_margining *margining = s->private;
 	struct tb *tb = margining->port->sw->tb;
 
-	if (mutex_lock_interruptible(&tb->lock))
-		return -ERESTARTSYS;
+	if (!mutex_trylock(&tb->lock))
+		return tb_restart_syscall();
 
 	/* Dump the raw results first */
 	seq_printf(s, "0x%08x\n", margining->results[0]);
@@ -1567,8 +1567,8 @@ static ssize_t margining_test_write(struct file *file,
 
 	buf[count - 1] = '\0';
 
-	if (mutex_lock_interruptible(&tb->lock)) {
-		ret = -ERESTARTSYS;
+	if (!mutex_trylock(&tb->lock)) {
+		ret = tb_restart_syscall();
 		goto out_free;
 	}
 
@@ -1591,8 +1591,8 @@ static int margining_test_show(struct seq_file *s, void *not_used)
 	struct tb_margining *margining = s->private;
 	struct tb *tb = margining->port->sw->tb;
 
-	if (mutex_lock_interruptible(&tb->lock))
-		return -ERESTARTSYS;
+	if (!mutex_trylock(&tb->lock))
+		return tb_restart_syscall();
 
 	if (supports_time(margining)) {
 		if (margining->time)
@@ -1624,8 +1624,8 @@ static ssize_t margining_margin_write(struct file *file,
 
 	buf[count - 1] = '\0';
 
-	if (mutex_lock_interruptible(&tb->lock)) {
-		ret = -ERESTARTSYS;
+	if (!mutex_trylock(&tb->lock)) {
+		ret = tb_restart_syscall();
 		goto out_free;
 	}
 
@@ -1657,8 +1657,8 @@ static int margining_margin_show(struct seq_file *s, void *not_used)
 	struct tb_margining *margining = s->private;
 	struct tb *tb = margining->port->sw->tb;
 
-	if (mutex_lock_interruptible(&tb->lock))
-		return -ERESTARTSYS;
+	if (!mutex_trylock(&tb->lock))
+		return tb_restart_syscall();
 
 	if (margining->time) {
 		if (margining->right_high)
@@ -1694,7 +1694,7 @@ static ssize_t margining_eye_write(struct file *file,
 
 	buf[count - 1] = '\0';
 
-	scoped_cond_guard(mutex_intr, ret = -ERESTARTSYS, &tb->lock) {
+	scoped_cond_guard(mutex_try, ret = tb_restart_syscall(), &tb->lock) {
 		if (!strcmp(buf, "lower"))
 			usb4->margining->upper_eye = false;
 		else if (!strcmp(buf, "upper"))
@@ -1713,7 +1713,7 @@ static int margining_eye_show(struct seq_file *s, void *not_used)
 	struct usb4_port *usb4 = port->usb4;
 	struct tb *tb = port->sw->tb;
 
-	scoped_guard(mutex_intr, &tb->lock) {
+	scoped_guard(mutex_try, &tb->lock) {
 		if (usb4->margining->upper_eye)
 			seq_puts(s, "lower [upper]\n");
 		else
@@ -1722,7 +1722,7 @@ static int margining_eye_show(struct seq_file *s, void *not_used)
 		return 0;
 	}
 
-	return -ERESTARTSYS;
+	return tb_restart_syscall();
 }
 DEBUGFS_ATTR_RW(margining_eye);
 
@@ -1988,8 +1988,8 @@ static ssize_t counters_write(struct file *file, const char __user *user_buf,
 
 	pm_runtime_get_sync(&sw->dev);
 
-	if (mutex_lock_interruptible(&tb->lock)) {
-		ret = -ERESTARTSYS;
+	if (!mutex_trylock(&tb->lock)) {
+		ret = tb_restart_syscall();
 		goto out;
 	}
 
@@ -2191,8 +2191,8 @@ static int port_regs_show(struct seq_file *s, void *not_used)
 
 	pm_runtime_get_sync(&sw->dev);
 
-	if (mutex_lock_interruptible(&tb->lock)) {
-		ret = -ERESTARTSYS;
+	if (!mutex_trylock(&tb->lock)) {
+		ret = tb_restart_syscall();
 		goto out_rpm_put;
 	}
 
@@ -2295,8 +2295,8 @@ static int switch_regs_show(struct seq_file *s, void *not_used)
 
 	pm_runtime_get_sync(&sw->dev);
 
-	if (mutex_lock_interruptible(&tb->lock)) {
-		ret = -ERESTARTSYS;
+	if (!mutex_trylock(&tb->lock)) {
+		ret = tb_restart_syscall();
 		goto out_rpm_put;
 	}
 
@@ -2347,8 +2347,8 @@ static int path_show(struct seq_file *s, void *not_used)
 
 	pm_runtime_get_sync(&sw->dev);
 
-	if (mutex_lock_interruptible(&tb->lock)) {
-		ret = -ERESTARTSYS;
+	if (!mutex_trylock(&tb->lock)) {
+		ret = tb_restart_syscall();
 		goto out_rpm_put;
 	}
 
@@ -2410,8 +2410,8 @@ static int counters_show(struct seq_file *s, void *not_used)
 
 	pm_runtime_get_sync(&sw->dev);
 
-	if (mutex_lock_interruptible(&tb->lock)) {
-		ret = -ERESTARTSYS;
+	if (!mutex_trylock(&tb->lock)) {
+		ret = tb_restart_syscall();
 		goto out;
 	}
 
@@ -2472,8 +2472,8 @@ static int port_sb_regs_show(struct seq_file *s, void *not_used)
 
 	pm_runtime_get_sync(&sw->dev);
 
-	if (mutex_lock_interruptible(&tb->lock)) {
-		ret = -ERESTARTSYS;
+	if (!mutex_trylock(&tb->lock)) {
+		ret = tb_restart_syscall();
 		goto out_rpm_put;
 	}
 
@@ -2522,7 +2522,7 @@ static int port_credits_show(struct seq_file *s, void *not_used)
 {
 	const struct tb_port *port = s->private;
 
-	scoped_cond_guard(mutex_intr, return -ERESTARTSYS, &port->sw->tb->lock)
+	scoped_cond_guard(mutex_try, return tb_restart_syscall(), &port->sw->tb->lock)
 		credits_show(port, s);
 
 	return 0;
@@ -2630,8 +2630,8 @@ static int retimer_sb_regs_show(struct seq_file *s, void *not_used)
 
 	pm_runtime_get_sync(&rt->dev);
 
-	if (mutex_lock_interruptible(&tb->lock)) {
-		ret = -ERESTARTSYS;
+	if (!mutex_trylock(&tb->lock)) {
+		ret = tb_restart_syscall();
 		goto out_rpm_put;
 	}
 
