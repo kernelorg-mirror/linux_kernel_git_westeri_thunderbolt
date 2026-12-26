@@ -534,7 +534,7 @@ int usb4_switch_set_sleep(struct tb_switch *sw)
  */
 int usb4_switch_nvm_sector_size(struct tb_switch *sw)
 {
-	u32 metadata;
+	u32 metadata = 0;
 	u8 status;
 	int ret;
 
