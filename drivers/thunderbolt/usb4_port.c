@@ -46,8 +46,8 @@ static ssize_t link_show(struct device *dev, struct device_attribute *attr,
 	struct tb *tb = port->sw->tb;
 	const char *link;
 
-	if (mutex_lock_interruptible(&tb->lock))
-		return -ERESTARTSYS;
+	if (!mutex_trylock(&tb->lock))
+		return tb_restart_syscall();
 
 	if (tb_is_upstream_port(port))
 		link = port->sw->link_usb4 ? "usb4" : "tbt";
@@ -171,8 +171,8 @@ static ssize_t offline_store(struct device *dev,
 
 	pm_runtime_get_sync(&usb4->dev);
 
-	if (mutex_lock_interruptible(&tb->lock)) {
-		ret = -ERESTARTSYS;
+	if (!mutex_trylock(&tb->lock)) {
+		ret = tb_restart_syscall();
 		goto out_rpm;
 	}
 
@@ -225,8 +225,8 @@ static ssize_t rescan_store(struct device *dev,
 
 	pm_runtime_get_sync(&usb4->dev);
 
-	if (mutex_lock_interruptible(&tb->lock)) {
-		ret = -ERESTARTSYS;
+	if (!mutex_trylock(&tb->lock)) {
+		ret = tb_restart_syscall();
 		goto out_rpm;
 	}
 
