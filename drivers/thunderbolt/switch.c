@@ -1522,9 +1522,19 @@ bool tb_pci_port_is_enabled(struct tb_port *port)
  */
 int tb_pci_port_enable(struct tb_port *port, bool enable)
 {
-	u32 word = enable ? ADP_PCIE_CS_0_PE : 0x0;
+	u32 word;
+	int ret;
+
 	if (!port->cap_adap)
 		return -ENXIO;
+	ret = tb_port_read(port, &word, TB_CFG_PORT,
+			   port->cap_adap + ADP_PCIE_CS_0, 1);
+	if (ret)
+		return ret;
+	if (enable)
+		word |= ADP_PCIE_CS_0_PE;
+	else
+		word &= ~ADP_PCIE_CS_0_PE;
 	return tb_port_write(port, &word, TB_CFG_PORT,
 			     port->cap_adap + ADP_PCIE_CS_0, 1);
 }
