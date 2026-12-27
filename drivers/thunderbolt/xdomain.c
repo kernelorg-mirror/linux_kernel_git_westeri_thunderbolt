@@ -91,9 +91,6 @@ static bool tb_xdomain_match(const struct tb_cfg_request *req,
 			     const struct ctl_pkg *pkg)
 {
 	switch (pkg->frame.eof) {
-	case TB_CFG_PKG_ERROR:
-		return true;
-
 	case TB_CFG_PKG_XDOMAIN_RESP: {
 		const struct tb_xdp_header *res_hdr = pkg->buffer;
 		const struct tb_xdp_header *req_hdr = req->request;
