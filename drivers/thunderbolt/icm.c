@@ -9,7 +9,6 @@
  *          Mika Westerberg <mika.westerberg@linux.intel.com>
  */
 
-#include <linux/delay.h>
 #include <linux/mutex.h>
 #include <linux/moduleparam.h>
 #include <linux/pci.h>

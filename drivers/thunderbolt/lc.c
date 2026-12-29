@@ -6,8 +6,6 @@
  * Author: Mika Westerberg <mika.westerberg@linux.intel.com>
  */
 
-#include <linux/delay.h>
-
 #include "tb.h"
 
 /**

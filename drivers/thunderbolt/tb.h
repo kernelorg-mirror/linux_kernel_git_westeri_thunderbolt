@@ -10,8 +10,10 @@
 #define TB_H_
 
 #include <linux/debugfs.h>
+#include <linux/delay.h>
 #include <linux/nvmem-provider.h>
 #include <linux/pci.h>
+#include <linux/sched/signal.h>
 #include <linux/thunderbolt.h>
 #include <linux/uuid.h>
 #include <linux/bitfield.h>
@@ -662,6 +664,20 @@ static inline void *tb_priv(struct tb *tb)
 #define TB_AUTOSUSPEND_DELAY		15000 /* ms */
 
 /* helper functions & macros */
+
+/**
+ * tb_restart_syscall() - Restart syscall without busy-looping
+ *
+ * This should be called from sysfs/debugfs attributes of various
+ * devices that can be removed if taking the lock fails.
+ *
+ * Return: Value the attribute should return to restart the syscall.
+ */
+static inline int tb_restart_syscall(void)
+{
+	msleep(5);
+	return restart_syscall();
+}
 
 /**
  * tb_upstream_port() - return the upstream port of a switch

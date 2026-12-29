@@ -6,13 +6,11 @@
  * Copyright (C) 2018, Intel Corporation
  */
 
-#include <linux/delay.h>
 #include <linux/hex.h>
 #include <linux/idr.h>
 #include <linux/module.h>
 #include <linux/nvmem-provider.h>
 #include <linux/pm_runtime.h>
-#include <linux/sched/signal.h>
 #include <linux/sizes.h>
 #include <linux/slab.h>
 #include <linux/string_helpers.h>
@@ -295,7 +293,7 @@ static int nvm_read(void *priv, unsigned int offset, void *val, size_t bytes)
 	pm_runtime_get_sync(&sw->dev);
 
 	if (!mutex_trylock(&sw->tb->lock)) {
-		ret = restart_syscall();
+		ret = tb_restart_syscall();
 		goto out;
 	}
 
@@ -316,7 +314,7 @@ static int nvm_write(void *priv, unsigned int offset, void *val, size_t bytes)
 	int ret;
 
 	if (!mutex_trylock(&sw->tb->lock))
-		return restart_syscall();
+		return tb_restart_syscall();
 
 	/*
 	 * Since writing the NVM image might require some special steps,
@@ -1990,7 +1988,7 @@ static int tb_switch_set_authorized(struct tb_switch *sw, unsigned int val)
 	char *envp[] = { envp_string, NULL };
 
 	if (!mutex_trylock(&sw->tb->lock))
-		return restart_syscall();
+		return tb_restart_syscall();
 
 	if (!!sw->authorized == !!val)
 		goto unlock;
@@ -2103,7 +2101,7 @@ static ssize_t key_show(struct device *dev, struct device_attribute *attr,
 	ssize_t ret;
 
 	if (!mutex_trylock(&sw->tb->lock))
-		return restart_syscall();
+		return tb_restart_syscall();
 
 	if (sw->key)
 		ret = sysfs_emit(buf, "%*phN\n", TB_SWITCH_KEY_SIZE, sw->key);
@@ -2128,7 +2126,7 @@ static ssize_t key_store(struct device *dev, struct device_attribute *attr,
 		return -EINVAL;
 
 	if (!mutex_trylock(&sw->tb->lock))
-		return restart_syscall();
+		return tb_restart_syscall();
 
 	if (sw->authorized) {
 		ret = -EBUSY;
@@ -2234,7 +2232,7 @@ static ssize_t nvm_authenticate_sysfs(struct device *dev, const char *buf,
 	pm_runtime_get_sync(&sw->dev);
 
 	if (!mutex_trylock(&sw->tb->lock)) {
-		ret = restart_syscall();
+		ret = tb_restart_syscall();
 		goto exit_rpm;
 	}
 
@@ -2324,7 +2322,7 @@ static ssize_t nvm_version_show(struct device *dev,
 	int ret;
 
 	if (!mutex_trylock(&sw->tb->lock))
-		return restart_syscall();
+		return tb_restart_syscall();
 
 	if (sw->safe_mode)
 		ret = -ENODATA;

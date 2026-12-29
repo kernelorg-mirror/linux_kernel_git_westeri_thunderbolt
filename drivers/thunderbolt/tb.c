@@ -8,7 +8,6 @@
 
 #include <linux/slab.h>
 #include <linux/errno.h>
-#include <linux/delay.h>
 #include <linux/pm_runtime.h>
 #include <linux/stringify.h>
 

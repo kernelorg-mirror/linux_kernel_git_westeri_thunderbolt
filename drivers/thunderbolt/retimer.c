@@ -7,9 +7,7 @@
  *	    Mika Westerberg <mika.westerberg@linux.intel.com>
  */
 
-#include <linux/delay.h>
 #include <linux/pm_runtime.h>
-#include <linux/sched/signal.h>
 
 #include "sb_regs.h"
 #include "tb.h"
@@ -46,7 +44,7 @@ static int nvm_read(void *priv, unsigned int offset, void *val, size_t bytes)
 	pm_runtime_get_sync(&rt->dev);
 
 	if (!mutex_trylock(&rt->tb->lock)) {
-		ret = restart_syscall();
+		ret = tb_restart_syscall();
 		goto out;
 	}
 
@@ -67,7 +65,7 @@ static int nvm_write(void *priv, unsigned int offset, void *val, size_t bytes)
 	int ret = 0;
 
 	if (!mutex_trylock(&rt->tb->lock))
-		return restart_syscall();
+		return tb_restart_syscall();
 
 	ret = tb_nvm_write_buf(nvm, offset, val, bytes);
 	mutex_unlock(&rt->tb->lock);
@@ -182,7 +180,7 @@ static ssize_t nvm_authenticate_show(struct device *dev,
 	int ret;
 
 	if (!mutex_trylock(&rt->tb->lock))
-		return restart_syscall();
+		return tb_restart_syscall();
 
 	if (!rt->nvm)
 		ret = -EAGAIN;
@@ -255,7 +253,7 @@ static ssize_t nvm_authenticate_store(struct device *dev,
 	pm_runtime_get_sync(&rt->dev);
 
 	if (!mutex_trylock(&rt->tb->lock)) {
-		ret = restart_syscall();
+		ret = tb_restart_syscall();
 		goto exit_rpm;
 	}
 
@@ -319,7 +317,7 @@ static ssize_t nvm_version_show(struct device *dev,
 	int ret;
 
 	if (!mutex_trylock(&rt->tb->lock))
-		return restart_syscall();
+		return tb_restart_syscall();
 
 	if (!rt->nvm)
 		ret = -EAGAIN;

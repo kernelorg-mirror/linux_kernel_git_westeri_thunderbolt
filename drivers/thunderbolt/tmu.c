@@ -7,8 +7,6 @@
  *	    Rajmohan Mani <rajmohan.mani@intel.com>
  */
 
-#include <linux/delay.h>
-
 #include "tb.h"
 
 static const unsigned int tmu_rates[] = {

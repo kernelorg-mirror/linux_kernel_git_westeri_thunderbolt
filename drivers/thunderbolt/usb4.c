@@ -7,7 +7,6 @@
  *	    Rajmohan Mani <rajmohan.mani@intel.com>
  */
 
-#include <linux/delay.h>
 #include <linux/ktime.h>
 #include <linux/string_choices.h>
 #include <linux/units.h>

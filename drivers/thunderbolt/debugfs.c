@@ -10,7 +10,6 @@
 #include <linux/array_size.h>
 #include <linux/bitfield.h>
 #include <linux/debugfs.h>
-#include <linux/delay.h>
 #include <linux/pm_runtime.h>
 #include <linux/string_choices.h>
 #include <linux/uaccess.h>
