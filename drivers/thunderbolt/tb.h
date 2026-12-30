@@ -378,6 +378,7 @@ enum tb_credit_type {
  * @link_nr: Is this primary or secondary port on the dual_link.
  * @in_hopids: Currently allocated input HopIDs
  * @out_hopids: Currently allocated output HopIDs
+ * @counters: Currently allocated counter sets
  * @list: Used to link ports to DP resources list
  * @total_credits: Total number of buffers available for this port
  * @ctl_credits: Buffers reserved for control path
@@ -422,6 +423,7 @@ struct tb_port {
 	u8 link_nr:1;
 	struct ida in_hopids;
 	struct ida out_hopids;
+	struct ida counters;
 	struct list_head list;
 	unsigned int total_credits;
 	unsigned int ctl_credits;
@@ -499,8 +501,8 @@ struct tb_retimer {
  *	      (must be on the same switch as @in_port)
  * @in_hop_index: HopID where the path configuration entry is placed in
  *		  the path config space of @in_port.
- * @in_counter_index: Used counter index (not used in the driver
- *		      currently, %-1 to disable)
+ * @in_counter_index: Used counter index (valid when @in_counter_enable is set)
+ * @in_counter_enable: Count packets of the path in the ingress adapter
  * @next_hop_index: HopID of the packet when it is routed out from @out_port
  * @initial_credits: Number of initial flow control credits allocated for
  *		     the path
@@ -531,6 +533,7 @@ struct tb_path_hop {
 	struct tb_port *out_port;
 	int in_hop_index;
 	int in_counter_index;
+	bool in_counter_enable;
 	int next_hop_index;
 	unsigned int initial_credits;
 	unsigned int nfc_credits;
@@ -1769,6 +1772,8 @@ void tb_bpf_switch_fixup(struct tb_switch *sw);
 int tb_bpf_switch_clx_preference(const struct tb_switch *sw);
 int tb_bpf_tunnel_preference(const struct tb_port *src,
 			     const struct tb_port *dst);
+int tb_bpf_counter_preference(const struct tb_port *src, int src_hopid,
+			      const struct tb_port *dst, int dst_hopid);
 #else
 static inline int tb_bpf_init(void) { return 0; }
 static inline void tb_bpf_switch_fixup(struct tb_switch *sw) { }
@@ -1778,6 +1783,12 @@ static inline int tb_bpf_switch_clx_preference(const struct tb_switch *sw)
 }
 static inline int
 tb_bpf_tunnel_preference(const struct tb_port *src, const struct tb_port *dst)
+{
+	return -EOPNOTSUPP;
+}
+static inline int
+tb_bpf_counter_preference(const struct tb_port *src, int src_hopid,
+			  const struct tb_port *dst, int dst_hopid)
 {
 	return -EOPNOTSUPP;
 }

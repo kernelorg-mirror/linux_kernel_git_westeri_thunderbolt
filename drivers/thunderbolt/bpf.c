@@ -32,6 +32,9 @@
  * @tunnel_preference: Optional callback called to determine if given
  *		       source and destination adapter pair should be
  *		       preferred for tunnel creation.
+ * @counter_preference: Optional callback called to determine if packets
+ *			of a path between given source and destination
+ *			adapter should be counted.
  */
 struct tb_bpf_ops {
 	u16 vendor;
@@ -45,6 +48,8 @@ struct tb_bpf_ops {
 	int (*clx_preference)(const struct tb_switch *sw);
 	int (*tunnel_preference)(const struct tb_port *src,
 				 const struct tb_port *dst);
+	int (*counter_preference)(const struct tb_port *src, int src_hopid,
+				  const struct tb_port *dst, int dst_hopid);
 };
 
 /*
@@ -76,11 +81,18 @@ static int __tb_bpf_tunnel_preference(const struct tb_port *src,
 	return -EOPNOTSUPP;
 }
 
+static int __tb_bpf_counter_preference(const struct tb_port *src, int src_hopid,
+				       const struct tb_port *dst, int dst_hopid)
+{
+	return -EOPNOTSUPP;
+}
+
 static struct tb_bpf_ops __tb_bpf_ops = {
 	.switch_fixup = __tb_bpf_switch_fixup,
 	.port_fixup = __tb_bpf_port_fixup,
 	.clx_preference = __tb_bpf_clx_preference,
 	.tunnel_preference = __tb_bpf_tunnel_preference,
+	.counter_preference = __tb_bpf_counter_preference,
 };
 
 static bool tb_bpf_is_valid_access(int off, int size, enum bpf_access_type type,
@@ -347,6 +359,43 @@ int tb_bpf_tunnel_preference(const struct tb_port *src,
 			 */
 			tb_dbg(tb, "BPF: calling tunnel preference\n");
 			ret = ops->tunnel_preference(src, dst);
+			if (ret != -EOPNOTSUPP)
+				return ret;
+		}
+	}
+
+	return -EOPNOTSUPP;
+}
+
+/**
+ * tb_bpf_counter_preference() - Determine if packets of a path are counted
+ * @src: Source adapter of the path
+ * @src_hopid: HopID the packets have when they come to @src
+ * @dst: Destination adapter of the path
+ * @dst_hopid: HopID the packets have when they go out from @dst
+ *
+ * Calls into BPF to figure out whether the path between @src and @dst
+ * should use counters. There is a limited number of them so by default
+ * paths are not counted.
+ *
+ * Return:
+ * * %0 - Do not count.
+ * * %1 - Count if there are counters available.
+ * * %-EOPNOTSUPP - Don't care, not counted.
+ */
+int tb_bpf_counter_preference(const struct tb_port *src, int src_hopid,
+			      const struct tb_port *dst, int dst_hopid)
+{
+	const struct tb *tb = src->sw->tb;
+	struct tb_bpf_ops *ops;
+
+	guard(mutex)(&tb_bpf_ops_list_lock);
+	list_for_each_entry(ops, &tb_bpf_ops_list, list) {
+		if (ops->counter_preference) {
+			int ret;
+
+			tb_dbg(tb, "BPF: calling counter preference\n");
+			ret = ops->counter_preference(src, src_hopid, dst, dst_hopid);
 			if (ret != -EOPNOTSUPP)
 				return ret;
 		}

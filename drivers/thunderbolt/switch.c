@@ -2473,6 +2473,7 @@ static void tb_switch_release(struct device *dev)
 	tb_switch_for_each_port(sw, port) {
 		ida_destroy(&port->in_hopids);
 		ida_destroy(&port->out_hopids);
+		ida_destroy(&port->counters);
 	}
 
 	kfree(sw->uuid);
@@ -2691,6 +2692,7 @@ struct tb_switch *tb_switch_alloc(struct tb *tb, struct device *parent,
 		if (i) {
 			ida_init(&sw->ports[i].in_hopids);
 			ida_init(&sw->ports[i].out_hopids);
+			ida_init(&sw->ports[i].counters);
 			/*
 			 * Initialize rankings. By default both are
 			 * lowest priority thus both are treated as

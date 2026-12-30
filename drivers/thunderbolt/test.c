@@ -84,6 +84,7 @@ static struct tb_switch *alloc_switch(struct kunit *test, u64 route,
 		if (i) {
 			kunit_ida_init(test, &sw->ports[i].in_hopids);
 			kunit_ida_init(test, &sw->ports[i].out_hopids);
+			kunit_ida_init(test, &sw->ports[i].counters);
 		}
 	}
 

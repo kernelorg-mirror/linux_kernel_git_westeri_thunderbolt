@@ -187,7 +187,6 @@ struct tb_path *tb_path_discover(struct tb_port *src, int src_hopid,
 
 		path->hops[i].in_port = p;
 		path->hops[i].in_hop_index = h;
-		path->hops[i].in_counter_index = -1;
 		path->hops[i].out_port = out_port;
 		path->hops[i].next_hop_index = next_hop;
 
@@ -205,6 +204,22 @@ err:
 		     src_hopid);
 	tb_path_free(path);
 	return NULL;
+}
+
+static void tb_path_alloc_counter(struct tb_path_hop *hop)
+{
+	struct tb_port *port = hop->in_port;
+	int ret;
+
+	if (!port->config.counters_support || !port->config.max_counters)
+		return;
+
+	ret = ida_alloc_max(&port->counters, port->config.max_counters - 1,
+			    GFP_KERNEL);
+	if (ret >= 0) {
+		hop->in_counter_index = ret;
+		hop->in_counter_enable = true;
+	}
 }
 
 /**
@@ -233,6 +248,7 @@ struct tb_path *tb_path_alloc(struct tb *tb, struct tb_port *src, int src_hopid,
 	int in_hopid, out_hopid;
 	struct tb_path *path;
 	size_t num_hops;
+	bool counters;
 	int i, ret;
 
 	first_port = last_port = NULL;
@@ -259,6 +275,7 @@ struct tb_path *tb_path_alloc(struct tb *tb, struct tb_port *src, int src_hopid,
 
 	in_hopid = src_hopid;
 	out_port = NULL;
+	counters = tb_bpf_counter_preference(src, src_hopid, dst, dst_hopid) > 0;
 
 	for (i = 0; i < num_hops; i++) {
 		in_port = tb_next_port_on_path(src, dst, out_port);
@@ -313,9 +330,10 @@ struct tb_path *tb_path_alloc(struct tb *tb, struct tb_port *src, int src_hopid,
 
 		path->hops[i].in_hop_index = in_hopid;
 		path->hops[i].in_port = in_port;
-		path->hops[i].in_counter_index = -1;
 		path->hops[i].out_port = out_port;
 		path->hops[i].next_hop_index = out_hopid;
+		if (counters)
+			tb_path_alloc_counter(&path->hops[i]);
 
 		in_hopid = out_hopid;
 	}
@@ -343,9 +361,13 @@ void tb_path_free(struct tb_path *path)
 	for (i = 0; i < path->path_length; i++) {
 		const struct tb_path_hop *hop = &path->hops[i];
 
-		if (hop->in_port)
+		if (hop->in_port) {
+			if (hop->in_counter_enable)
+				ida_free(&hop->in_port->counters,
+					 hop->in_counter_index);
 			tb_port_release_in_hopid(hop->in_port,
 						 hop->in_hop_index);
+		}
 		if (hop->out_port)
 			tb_port_release_out_hopid(hop->out_port,
 						  hop->next_hop_index);
@@ -518,7 +540,7 @@ int tb_path_activate(struct tb_path *path)
 
 	/* Clear counters. */
 	for (i = path->path_length - 1; i >= 0; i--) {
-		if (path->hops[i].in_counter_index == -1)
+		if (!path->hops[i].in_counter_enable)
 			continue;
 		res = tb_port_clear_counter(path->hops[i].in_port,
 					    path->hops[i].in_counter_index);
@@ -575,7 +597,7 @@ int tb_path_activate(struct tb_path *path)
 		hop.priority = path->priority;
 		hop.drop_packages = path->drop_packages;
 		hop.counter = path->hops[i].in_counter_index;
-		hop.counter_enable = path->hops[i].in_counter_index != -1;
+		hop.counter_enable = path->hops[i].in_counter_enable;
 		hop.egress_fc = path->hops[i].egress_fc_enable;
 		hop.egress_shared_buffer = path->hops[i].egress_shared_buffer;
 		/*
